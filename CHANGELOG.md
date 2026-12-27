@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 — 2026-12-27
+
+- Add a subtle divider between the translucent sidebar and the main content.
+  It matches other Cutefish apps and adapts to the theme and display scale.
+
 ## 0.9.1 — 2026-12-27
 
 ### Improvements
