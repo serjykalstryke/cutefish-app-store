@@ -934,6 +934,7 @@ class AppStore
         size(m_search, -1, 38, true);
         m_search->onTextEdited = [this]
         {
+            cancelCatalogSearch();
             if (m_page != "installed")
             {
                 m_page = "discover";
@@ -1099,6 +1100,7 @@ class AppStore
 
     ~AppStore()
     {
+        cancelCatalogSearch();
         cancelDetails();
         cancelDiscover();
         cancelIcons();
@@ -1224,6 +1226,7 @@ class AppStore
             discardStartupUpdates();
         }
 
+        cancelCatalogSearch();
         m_debounce.stop();
         busy(true, mutating);
 
@@ -1457,6 +1460,8 @@ class AppStore
         if (m_busy)
             return;
 
+        cancelCatalogSearch();
+
         updateNavigation();
 
         const bool catalogPage = m_page == "discover" || m_page == "installed";
@@ -1540,11 +1545,12 @@ class AppStore
         m_footer->setVisible(true);
 
         static const std::vector<std::string> sources = {"all", "deb", "flatpak", "snap", "appimage"};
-        request(J::object({{"op", "list"},
-                           {"mode", m_mode},
-                           {"query", m_search->text()},
-                           {"source", sources.at(std::max(0, m_source->currentIndex()))}}),
-                [this](const J &result) { populate(result); });
+        loadCatalogSearch(J::object({
+            {"op", "list"},
+            {"mode", m_mode},
+            {"query", m_search->text()},
+            {"source", sources.at(std::max(0, m_source->currentIndex()))}
+        }));
     }
 
     void cancelUpdateCheck()
@@ -2089,6 +2095,79 @@ class AppStore
         m_source->setCurrentIndex(0);
 
         refresh();
+    }
+
+    void cancelCatalogSearch()
+    {
+        ++m_catalogGeneration;
+
+        if (m_catalogProcess)
+        {
+            m_catalogProcess->onFinished = {};
+            m_catalogProcess.reset();
+        }
+    }
+
+    void loadCatalogSearch(const J &data)
+    {
+        if (m_preview || m_busy)
+            return;
+
+        cancelCatalogSearch();
+
+        const auto generation = m_catalogGeneration;
+
+        m_status->setText("Searching software sources…");
+
+        m_catalogProcess =
+            std::make_unique<base::Process>(&m_app.loop());
+
+        m_catalogProcess->setStandardInput(
+            data.serialize() + "\n");
+
+        m_catalogProcess->onFinished =
+            [this, generation](int, bool)
+        {
+            auto output = m_catalogProcess->standardOutput();
+
+            m_app.loop().post(
+                [this, generation, output]
+                {
+                    if (generation != m_catalogGeneration)
+                        return;
+
+                    m_catalogProcess.reset();
+
+                    if (m_page != "discover" || m_busy)
+                        return;
+
+                    const auto result = backendResult(output);
+
+                    if (!result["ok"].toBool())
+                    {
+                        m_status->setText(
+                            "Could not complete the search.");
+                        return;
+                    }
+
+                    cancelDetails();
+                    populate(result);
+                });
+        };
+
+        std::string backend = APP_STORE_BACKEND;
+
+        if (const char *env =
+                std::getenv("CUTEFISH_APP_STORE_BACKEND"))
+            backend = env;
+
+        if (!m_catalogProcess->start(
+                "/usr/bin/python3", {backend}))
+        {
+            m_catalogProcess.reset();
+            m_status->setText(
+                "Could not start the search service.");
+        }
     }
 
     void cancelDiscover()
@@ -4677,6 +4756,7 @@ class AppStore
     J::Array m_featured;
     bool m_featuredLoaded = false;
     size_t m_featuredPage = 0;
+    unsigned long m_catalogGeneration = 0;
     unsigned long m_discoverGeneration = 0;
     size_t m_selectedVariant = 0;
     unsigned long m_detailGeneration = 0, m_iconGeneration = 0;
@@ -4702,6 +4782,7 @@ class AppStore
     std::vector<J> m_variants;
     std::string m_activeApplication;
     std::map<std::string, std::string> m_sourceChoices;
+    std::unique_ptr<base::Process> m_catalogProcess;
     std::unique_ptr<base::Process> m_process, m_detailProcess, m_discoverProcess, m_iconProcess, m_updateProcess;
     std::unique_ptr<base::Process> m_updateStatusProcess;
     std::unique_ptr<base::Process> m_transactionProcess;
