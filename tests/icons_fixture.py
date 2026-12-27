@@ -8,7 +8,7 @@ import sys
 import time
 
 request=json.loads(sys.stdin.readline())
-root=Path(os.environ['APP_CENTER_ICONS_FIXTURE_DIR'])
+root=Path(os.environ['APP_STORE_ICONS_FIXTURE_DIR'])
 root.mkdir(parents=True,exist_ok=True)
 def key(query,n):return hashlib.sha256(f'{query}-{n}'.encode()).hexdigest()
 if request['op']=='discover':result=dict(items=[],warnings=[])

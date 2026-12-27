@@ -1,35 +1,35 @@
 # Shared development and NordOS integration
 
-Keep one application codebase. The default project name is Cutefish App Center;
+Keep one application codebase. The default project name is App Store;
 this repository is independent until Cutefish agrees to upstream adoption.
 NordOS can ship the same executable and providers with different branding.
 
 ## Branding available now
 
-The native window reads `/usr/share/cutefish-app-center/branding.json`:
+The native window reads `/usr/share/cutefish-app-store/branding.json`:
 
 ```json
 {
   "display_name": "Nord Software",
-  "sidebar_name": "App Center",
+  "sidebar_name": "App Store",
   "author": "David Stinnett",
-  "project_url": "https://github.com/serjykalstryke/cutefish-app-center",
+  "project_url": "https://github.com/serjykalstryke/cutefish-app-store",
   "distribution_label": "NordOS",
-  "icon": "org.cutefish.AppCenter"
+  "icon": "org.cutefish.AppStore"
 }
 ```
 
 For an uninstalled preview:
 
 ```sh
-CUTEFISH_APP_CENTER_BRANDING=/path/to/nordos-branding.json ./build/cutefish-app-center --preview
+CUTEFISH_APP_STORE_BRANDING=/path/to/nordos-branding.json ./build/cutefish-app-store --preview
 ```
 
 The JSON changes the window name, sidebar name, About credit/project links, distribution
 label and sidebar icon. NordOS packaging should also customize the desktop-entry Name/Comment,
 icon artwork and AppStream display metadata. Those assets are intentionally
-separate from provider logic. The stable `org.cutefish.AppCenter` application ID
-and `cutefish-app-center` package name currently remain the same; the two branded
+separate from provider logic. The stable `org.cutefish.AppStore` application ID
+and `cutefish-app-store` package name currently remain the same; the two branded
 packages should replace each other, not be co-installed.
 
 ## Release integration

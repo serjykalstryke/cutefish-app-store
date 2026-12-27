@@ -13,14 +13,14 @@ from unittest.mock import patch
 ROOT=Path(__file__).parents[1]
 def load(name,path):
  spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
-b=load('backend',ROOT/'backend/app_center_backend.py')
+b=load('backend',ROOT/'backend/app_store_backend.py')
 d=load('debian_releases',ROOT/'backend/debian_releases.py')
 
 class CatalogTests(unittest.TestCase):
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.path=Path(self.temp.name)/'preferences.json'
   self.remote_patch=patch.object(b,"flatpak_remote_catalog_releases",return_value={});self.remote_patch.start()
-  self.env=patch.dict(os.environ,{'CUTEFISH_APP_CENTER_PREFERENCES':str(self.path),'XDG_CACHE_HOME':self.temp.name});self.env.start()
+  self.env=patch.dict(os.environ,{'CUTEFISH_APP_STORE_PREFERENCES':str(self.path),'XDG_CACHE_HOME':self.temp.name});self.env.start()
  def tearDown(self):self.remote_patch.stop();self.env.stop();self.temp.cleanup()
  def preferences(self,**values):self.path.write_text(json.dumps(dict(version=1,catalog_releases=values)))
  def test_missing_invalid_and_unknown_preferences_default_to_stable(self):
@@ -62,7 +62,7 @@ class CatalogTests(unittest.TestCase):
  def test_snap_beta_channel_failures_remain_visible_without_stable_fallback(self):
   self.preferences(snap='beta')
   def inventory(source,*args):return [self.snap()] if source=='snap' else [dict(source='deb',id='example',name='Example',summary='Example app')]
-  with patch.object(b,'inventory_provider',side_effect=inventory),patch.object(b,'cached_snap_channels',side_effect=b.AppCenterError('too many requests')):
+  with patch.object(b,'inventory_provider',side_effect=inventory),patch.object(b,'cached_snap_channels',side_effect=b.AppStoreError('too many requests')):
    result=b.listing(dict(mode='search',source='all',query='example'))
   self.assertFalse(any(i['source']=='snap' for i in result['items']));self.assertIn('snap: too many requests',result['warnings'])
  def test_beta_snap_requests_wide_search_without_changing_installed_tracking(self):
@@ -74,10 +74,10 @@ class CatalogTests(unittest.TestCase):
    search=b.snap_items('example');installed=b.snap_items()
   self.assertIn('scope=wide',calls[0]);self.assertEqual(search[0]['channel'],'stable');self.assertEqual(installed[0]['channel'],'latest/beta')
  def test_managed_debian_entries_use_release_review_instead_of_individual_toggles(self):
-  ident='/etc/apt/sources.list.d/cutefish-app-center-debian.sources:deb:https:testing:main'
+  ident='/etc/apt/sources.list.d/cutefish-app-store-debian.sources:deb:https:testing:main'
   with patch.object(b,'debian_sources',return_value=[dict(id=ident,name='Debian',enabled=True)]),patch.object(b,'debian_release_system') as factory:
-   factory.return_value.status.return_value={'managed_files':['/etc/apt/sources.list.d/cutefish-app-center-debian.sources']}
-   with self.assertRaisesRegex(b.AppCenterError,'controlled'):b.plan_source(dict(source='deb',id=ident),'disable')
+   factory.return_value.status.return_value={'managed_files':['/etc/apt/sources.list.d/cutefish-app-store-debian.sources']}
+   with self.assertRaisesRegex(b.AppStoreError,'controlled'):b.plan_source(dict(source='deb',id=ident),'disable')
  def test_catalog_preferences_do_not_filter_installed_or_update_targets(self):
   self.preferences(flatpak='beta',snap='beta')
   records=[dict(source='flatpak',id='org.example.App',name='Example',scope='system',branch=branch,remote='flathub',arch='x86_64') for branch in ('stable','beta')]
@@ -88,8 +88,8 @@ class CatalogTests(unittest.TestCase):
   response=dict(result=[dict(name='example',channels={'latest/beta':dict(revision='2',version='2',confinement='strict')})])
   with patch.object(b,'snap_api',return_value=response) as api:
    self.assertEqual(b.cached_snap_channels('example'),b.cached_snap_channels('example'));api.assert_called_once()
-  with patch.object(b,'snap_api',side_effect=b.AppCenterError('offline')):
-   with self.assertRaises(b.AppCenterError):b.plan(self.snap(requested_channel='latest/beta'),'install')
+  with patch.object(b,'snap_api',side_effect=b.AppStoreError('offline')):
+   with self.assertRaises(b.AppStoreError):b.plan(self.snap(requested_channel='latest/beta'),'install')
  def test_beta_search_lookup_limit_is_reported(self):
   self.preferences(snap='beta')
   with patch.object(b,'inventory_provider',return_value=[self.snap('app-'+str(i)) for i in range(40)]),patch.object(b,'cached_snap_channels',return_value=[]) as channels:result=b.search_provider('snap','app')
@@ -97,10 +97,10 @@ class CatalogTests(unittest.TestCase):
 
 class HelperPolicyTests(unittest.TestCase):
  def test_policy_requires_active_administrator_authorization_for_one_fixed_script(self):
-  policy=ET.parse(ROOT/'data/org.cutefish.AppCenter.policy').getroot();actions=policy.findall('action');self.assertEqual(len(actions),1)
-  action=actions[0];self.assertEqual(action.attrib['id'],'org.cutefish.app-center.manage-debian-sources')
+  policy=ET.parse(ROOT/'data/org.cutefish.AppStore.policy').getroot();actions=policy.findall('action');self.assertEqual(len(actions),1)
+  action=actions[0];self.assertEqual(action.attrib['id'],'org.cutefish.app-store.manage-debian-sources')
   self.assertEqual(action.findtext('defaults/allow_active'),'auth_admin');self.assertEqual(action.findtext('defaults/allow_inactive'),'no');self.assertEqual(action.findtext('defaults/allow_any'),'no')
-  self.assertEqual(action.find('annotate').text,'/usr/libexec/cutefish-app-center/debian_sources_helper.py')
+  self.assertEqual(action.find('annotate').text,'/usr/libexec/cutefish-app-store/debian_sources_helper.py')
  def test_helper_rejects_arguments_before_any_source_commit(self):
   result=subprocess.run(['/usr/bin/python3',str(ROOT/'backend/debian_sources_helper.py'),'--root','/tmp'],input='{}',capture_output=True,text=True)
   self.assertNotEqual(result.returncode,0);self.assertFalse(json.loads(result.stdout)['ok'])
@@ -130,9 +130,25 @@ class DebianReleaseTests(unittest.TestCase):
    if release=='unstable':self.assertNotIn('debian-security',data)
    self.assertEqual(self.third.read_bytes(),third)
   self.apply('system');self.assertEqual(self.source.read_bytes(),self.original);self.assertFalse(self.system.path(d.MANAGED).exists());self.assertFalse(self.system.path(d.STATE).exists())
+ def test_app_center_journal_and_backups_can_still_restore_sources(self):
+  self.apply('testing')
+  self.system.path(d.STATE).parent.rename(self.system.path(d.LEGACY_STATE).parent)
+  self.system.path(d.MANAGED).rename(self.system.path(d.LEGACY_MANAGED))
+  self.system = d.System(self.root)
+  status = self.system.status()
+  self.assertEqual(status['current'], 'testing')
+  self.assertIn(d.LEGACY_MANAGED, status['managed_files'])
+  self.apply('system')
+  self.assertEqual(self.source.read_bytes(), self.original)
+  self.assertFalse(self.system.path(d.LEGACY_MANAGED).exists())
+  self.assertFalse(self.system.path(d.LEGACY_STATE).exists())
+  self.system = d.System(self.root)
+  self.apply('stable')
+  self.assertTrue(self.system.path(d.MANAGED).exists())
+
  def test_legacy_entries_are_preserved_in_backups_and_other_repositories_unchanged(self):
   self.source.unlink();legacy=self.system.path('/etc/apt/sources.list');raw=b'# sources\ndeb [arch=amd64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian trixie main\ndeb https://vendor.example/debian beta main\n';legacy.write_bytes(raw)
-  self.apply('testing');self.assertIn(b'deb https://vendor.example/debian beta main',legacy.read_bytes());self.assertIn(b'# Disabled by Cutefish App Center:',legacy.read_bytes())
+  self.apply('testing');self.assertIn(b'deb https://vendor.example/debian beta main',legacy.read_bytes());self.assertIn(b'# Disabled by App Store:',legacy.read_bytes())
   self.apply('system');self.assertEqual(legacy.read_bytes(),raw)
  def test_architecture_types_components_and_existing_backports_are_retained(self):
   self.source.write_bytes(self.original.replace(b'Suites: trixie trixie-updates',b'Suites: trixie trixie-backports').replace(b'Types: deb',b'Architectures: amd64\nTypes: deb'))
@@ -184,7 +200,7 @@ class DebianReleaseTests(unittest.TestCase):
   with patch.object(d.os,'access',return_value=False):plan=self.system.plan('system')
   self.assertEqual(plan['fingerprint'],self.system.plan('system')['fingerprint']);self.system.apply(plan)
  def test_backups_are_private_and_tampered_backups_are_refused(self):
-  self.apply('testing');state=self.system.state();backup=self.system.path('/var/lib/cutefish-app-center/source-backups')/state['originals'][0]['original']
+  self.apply('testing');state=self.system.state();backup=self.system.path('/var/lib/cutefish-app-store/source-backups')/state['originals'][0]['original']
   self.assertEqual(stat.S_IMODE(backup.stat().st_mode),0o600);backup.write_text('tampered')
   with self.assertRaisesRegex(d.ReleaseError,'backup'):self.system.plan('system')
  def test_existing_unmanaged_destination_and_unrecognized_sources_are_refused(self):

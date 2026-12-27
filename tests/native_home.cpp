@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -61,10 +61,10 @@ int main(int argc,char** argv){
     const bool live=argc>1 && std::string(argv[1])=="--live";
     std::filesystem::create_directories("outputs");std::filesystem::create_directories("work/home-fixture");
     if(!live){
-        auto backend=(std::filesystem::path(__FILE__).parent_path()/"details_fixture.py").string();setenv("CUTEFISH_APP_CENTER_BACKEND",backend.c_str(),1);
-        auto folder=std::filesystem::absolute("work/home-fixture").string();setenv("APP_CENTER_DETAILS_FIXTURE_DIR",folder.c_str(),1);
+        auto backend=(std::filesystem::path(__FILE__).parent_path()/"details_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);
+        auto folder=std::filesystem::absolute("work/home-fixture").string();setenv("APP_STORE_DETAILS_FIXTURE_DIR",folder.c_str(),1);
     }
-    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppCenter center(app,false);center.show();auto& window=center.window();window.grab();
+    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& window=store.window();window.grab();
     assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     auto back=[&]{return findView<ui::Button>(window.contentView(),[](auto* button){return button->toolTip()=="Back to App Catalog";});};
     auto search=[&]{return findView<ui::SearchField>(window.contentView(),[](auto*){return true;});};
@@ -79,19 +79,19 @@ int main(int argc,char** argv){
             assert(text(root,"Explore categories"));assert(text(root,"1 / 2"));assert(!text(root,"Your software,\nin one place."));assert(!text(root,"Choose your source"));
             assert(findView<CategoryTile>(root,[](auto*){return true;}));assert(findView<FeaturedCard>(root,[](auto*){return true;}));
             checkThemeIcons(window,"discover",8,false);
-            assert(window.grab().savePng(live?"outputs/app-center-discover.png":"work/home-fixture/discover.png"));
+            assert(window.grab().savePng(live?"outputs/app-store-discover.png":"work/home-fixture/discover.png"));
             auto* next=findView<ui::Button>(root,[](auto* button){return button->toolTip()=="Next featured apps";});click(window,next);stage=1;
         } else if(stage==1 && text(root,"Krita") && text(root,"2 / 2")){
             click(window,text(root,"About"));stage=2;
         } else if(stage==2 && text(root,"Created by")){
-            assert(text(root,"David Stinnett"));assert(text(root,"Cutefish App Center"));assert(text(root,std::string("Version ")+APP_CENTER_VERSION));
+            assert(text(root,"David Stinnett"));assert(text(root,"App Store"));assert(text(root,std::string("Version ")+APP_STORE_VERSION));
             assert(!findView<FeaturedCard>(root,[](auto*){return true;}));
-            assert(window.grab().savePng(live?"outputs/app-center-about.png":"work/home-fixture/about.png"));
+            assert(window.grab().savePng(live?"outputs/app-store-about.png":"work/home-fixture/about.png"));
             click(window,text(root,"Install from File"));stage=3;
         } else if(stage==3 && text(root,"Drop a package here")){
             assert(text(root,"Choose File…"));assert(!text(root,"Created by"));assert(findView<DropPanel>(root,[](auto*){return true;}));
             checkThemeIcons(window,"install",0,true);
-            assert(window.grab().savePng(live?"outputs/app-center-install.png":"work/home-fixture/install.png"));
+            assert(window.grab().savePng(live?"outputs/app-store-install.png":"work/home-fixture/install.png"));
             if(live){std::cout<<"Live featured catalog, carousel, About credit and local-file page rendered.\n";app.quit();return;}
             auto* drop=findView<ui::FileDropArea>(root,[](auto*){return true;});drop->onDropped({"file:///tmp/Example%20Package.deb"});stage=4;
         } else if(stage==4 && text(root,"Example Package") && text(root,"Install")){

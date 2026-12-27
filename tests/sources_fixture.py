@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
-r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_CENTER_SOURCES_FIXTURE_DIR'])
+r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_STORE_SOURCES_FIXTURE_DIR'])
 state=root/'source-state.json';enabled=json.loads(state.read_text()) if state.exists() else True
 source=dict(source='deb',id='debian-main',name='Debian main',display_name='Debian main',scope='system',enabled=enabled)
 item=dict(source='snap',id='example',name='Example',scope='system',channel='latest/stable',installed=True,summary='A test application',icon='application-x-executable')

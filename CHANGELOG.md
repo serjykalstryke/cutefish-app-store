@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Rename Cutefish App Center to **App Store**. The package and executable are now
+  `cutefish-app-store`, and the desktop ID is `org.cutefish.AppStore`.
+- Preserve existing preferences, update history and Debian source backups.
+  Update imported AppImage paths and launchers for the new application ID.
+
 ## 0.8.0 — 2026-12-22
 
 - Provide native AMD64 and ARM64 Debian installers.

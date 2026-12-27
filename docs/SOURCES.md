@@ -8,7 +8,7 @@ system services. Installed software is retained when a source is disabled.
 
 ## Native Debian repositories
 
-App Center lists repositories reported by PackageKit and enables/disables those
+App Store lists repositories reported by PackageKit and enables/disables those
 exact configured entries. This affects all users. Source IDs are retained exactly
 and re-read before and after the change. PackageKit’s APT backend controls which
 entries can be changed and reports any authorization or backend error.
@@ -31,7 +31,7 @@ entries. Stable includes updates/security and previously configured backports.
 Testing uses testing and testing-security; Unstable has neither a separate
 security suite nor stable-updates/backports. Existing third-party repositories
 and disabled original entries are retained. They may not support the new release.
-APT pinning and held packages remain system policy; App Center does not rewrite
+APT pinning and held packages remain system policy; App Store does not rewrite
 them or promise a complete distribution upgrade when the solver blocks changes.
 
 A fixed installed Polkit helper performs these source edits after administrator
@@ -77,7 +77,7 @@ or guarantee that every publisher provides beta/nightly builds.
 If Flatpak or Snap support is absent, **Install Support** reviews installation of
 the fixed Debian package `flatpak` or `snapd` through PackageKit.
 
-After installing `snapd`, App Center automatically starts Snap support through
+After installing `snapd`, App Store automatically starts Snap support through
 systemd and verifies API availability and initial seeding. Administrator
 authorization remains with the existing system services.
 
@@ -86,7 +86,7 @@ retained. Open Software Sources and use **Start Snap Support** to retry
 initialization without reinstalling the package.
 
 The provider reports local readiness independently of Snap Store connectivity.
-Partial confinement is disclosed as a security warning. App Center does not
+Partial confinement is disclosed as a security warning. App Store does not
 alter boot-time service policy or weaken system security settings.
 
 Snap uses the Snap Store. Its **Catalog release** dropdown selects Stable or Beta
@@ -111,13 +111,13 @@ changed installed state or withdrawn channels require another review.
 
 A channel selection before installation is held in the current detail view. Once
 installed, snapd persists the tracking channel and its automatic refreshes follow
-that channel. App Center’s saved format/source preferences are separate from this
+that channel. App Store’s saved format/source preferences are separate from this
 Snap refresh policy. Merely opening a dropdown never installs or switches software.
 
 ## AppImage
 
 AppImages use the existing community catalog and publisher download pages. Import
-local downloads with **Install from File**. App Center does not invent repository
+local downloads with **Install from File**. App Store does not invent repository
 channels or automatic update support for AppImages.
 
 ## Implementation and checks

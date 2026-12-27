@@ -56,13 +56,13 @@ def pk_info(info):
 
     return fn(info).decode("utf-8")
 
-class AppCenterError(Exception):
+class AppStoreError(Exception):
     pass
 
-class MutationBusy(AppCenterError):
+class MutationBusy(AppStoreError):
     pass
 
-class PackageKitFailure(AppCenterError):
+class PackageKitFailure(AppStoreError):
     def __init__(self, message, restarts):
         super().__init__(message)
         self.restarts = restarts
@@ -78,12 +78,12 @@ def run(args, timeout=45):
         p = subprocess.run(args, capture_output=True, text=True, env=ENV,
                            timeout=timeout, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
-        raise AppCenterError(f"{args[0]} is not installed.") from None
+        raise AppStoreError(f"{args[0]} is not installed.") from None
     except subprocess.TimeoutExpired:
-        raise AppCenterError(f"{args[0]} did not respond in time.") from None
+        raise AppStoreError(f"{args[0]} did not respond in time.") from None
 
     if p.returncode:
-        raise AppCenterError((p.stderr or p.stdout or f"{args[0]} failed.").strip()[-4000:])
+        raise AppStoreError((p.stderr or p.stdout or f"{args[0]} failed.").strip()[-4000:])
 
     return p.stdout
 
@@ -91,22 +91,43 @@ def data_home():
     path = Path(os.environ.get('XDG_DATA_HOME', ''))
     return path if path.is_absolute() else Path.home() / '.local/share'
 
+def user_record(home, name):
+    """Match the native and background readers without overwriting an existing profile."""
+    current = home / 'cutefish-app-store' / name
+    previous = home / 'cutefish-app-center' / name
+    if not current.exists() and previous.exists():
+        return previous
+    return current
+
+
 def state_dir():
-    p = data_home() / "cutefish-app-center"
+    p = data_home() / "cutefish-app-store"
     p.mkdir(parents=True, exist_ok=True, mode=0o700)
     return p
 
 @contextlib.contextmanager
-def mutation_lock():
-    with open(state_dir() / "transaction.lock", "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise MutationBusy("Another store transaction is running.") from None
+def mutation_lock(*, migrating=None):
+    with contextlib.ExitStack() as locks:
+        # The old backend may still be completing an update during an upgrade.
+        # Take its lock before recovering any history shared with that install.
+        previous = data_home() / 'cutefish-app-center' / 'transaction.lock'
+        paths = [state_dir() / 'transaction.lock']
+        if previous.exists():
+            paths.append(previous)
+        if migrating is not None and migrating / 'transaction.lock' not in paths:
+            paths.append(migrating / 'transaction.lock')
 
-        # Acquiring the same lock establishes that an earlier backend is no
-        # longer tracking any unfinished transaction.
+        for path in paths:
+            lock = locks.enter_context(open(path, 'a'))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if migrating is not None and path.parent == migrating:
+                    raise MutationBusy('Finish the operation in the previous app before migrating its AppImage library.') from None
+                raise MutationBusy('Another store transaction is running.') from None
+
         yield recover_update_history()
+
 
 class PackageKit:
     def __init__(self, *, interactive=True):
@@ -118,7 +139,7 @@ class PackageKit:
             self.call_flags = (Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
                                if interactive else Gio.DBusCallFlags.NONE)
         except Exception as e:
-            raise AppCenterError("Cannot reach the system package service. Install packagekit and python3-gi. " + str(e)) from None
+            raise AppStoreError("Cannot reach the system package service. Install packagekit and python3-gi. " + str(e)) from None
 
     def call(self, path, iface, method, signature=None, values=()):
         params = self.GLib.Variant(signature, values) if signature else None
@@ -130,7 +151,7 @@ class PackageKit:
         try:
             path = self.call(PK_ROOT, PK_NAME, "CreateTransaction")[0]
         except Exception as e:
-            raise AppCenterError("The Debian package service is unavailable. Install packagekit and try again. " + str(e)) from None
+            raise AppStoreError("The Debian package service is unavailable. Install packagekit and try again. " + str(e)) from None
 
         packages, errors, restarts = [], [], []
         finished = [None]
@@ -222,17 +243,17 @@ class PackageKit:
                 raise PackageKitFailure("; ".join(errors) or method_error or "The package transaction did not complete.", restarts)
 
             return packages, restarts
-        except AppCenterError:
+        except AppStoreError:
             raise
         except Exception as e:
-            raise AppCenterError(str(e)) from None
+            raise AppStoreError(str(e)) from None
         finally:
             for sub in subs:
                 self.bus.signal_unsubscribe(sub)
 
     def resolve(self, package, installed=False):
         if not PACKAGE.fullmatch(package):
-            raise AppCenterError("Invalid Debian package name.")
+            raise AppStoreError("Invalid Debian package name.")
 
         # Filter bits are 1 << enum, not the enum ordinal.
         name, _, requested_arch = package.partition(":")
@@ -241,9 +262,9 @@ class PackageKit:
         packages = [p for p in packages if p["id"].split(";")[2] in (wanted_arch, "all")]
 
         if not packages:
-            raise AppCenterError("The package service could not resolve this package. Refresh software sources and try again.")
+            raise AppStoreError("The package service could not resolve this package. Refresh software sources and try again.")
         if len(packages) != 1:
-            raise AppCenterError("More than one package architecture or version matches. Use the system package tools to select one.")
+            raise AppStoreError("More than one package architecture or version matches. Use the system package tools to select one.")
 
         return packages[0]["id"]
 
@@ -874,12 +895,12 @@ def snap_api(path, body=None, *, timeout=120):
         payload = json.loads(response.read())
 
         if response.status >= 400 or payload.get("type") == "error":
-            raise AppCenterError(payload.get("result", {}).get("message", "Snap service request failed."))
+            raise AppStoreError(payload.get("result", {}).get("message", "Snap service request failed."))
         return payload
-    except AppCenterError:
+    except AppStoreError:
         raise
     except (OSError, ValueError, http.client.HTTPException) as e:
-        raise AppCenterError("Cannot reach snapd: " + str(e)) from None
+        raise AppStoreError("Cannot reach snapd: " + str(e)) from None
     finally:
         conn.close()
 
@@ -907,7 +928,7 @@ def snap_permissions(target):
     validate_target(target)
 
     if target["source"] != "snap":
-        raise AppCenterError("Snap permissions require a Snap application.")
+        raise AppStoreError("Snap permissions require a Snap application.")
 
     identifier = target["id"]
     installed = snap_api(
@@ -970,13 +991,13 @@ def snap_permissions(target):
 def set_snap_permission(target, plug, enabled, expected_connected):
     """Change a reviewed Snap interface connection."""
     if type(enabled) is not bool or type(expected_connected) is not bool:
-        raise AppCenterError("Invalid permission state.")
+        raise AppStoreError("Invalid permission state.")
 
     with mutation_lock():
         inventory = snap_permissions(target)
 
         if not inventory["manageable"]:
-            raise AppCenterError("This Snap does not support permission management.")
+            raise AppStoreError("This Snap does not support permission management.")
 
         permission = next(
             (entry for entry in inventory["permissions"]
@@ -985,10 +1006,10 @@ def set_snap_permission(target, plug, enabled, expected_connected):
         )
 
         if permission is None:
-            raise AppCenterError("Unknown or unsupported Snap permission.")
+            raise AppStoreError("Unknown or unsupported Snap permission.")
 
         if permission["connected"] != expected_connected:
-            raise AppCenterError("Permission state changed. Reload and try again.")
+            raise AppStoreError("Permission state changed. Reload and try again.")
 
         if permission["connected"] == enabled:
             return inventory
@@ -999,7 +1020,7 @@ def set_snap_permission(target, plug, enabled, expected_connected):
         )
 
         if len(slots) != 1:
-            raise AppCenterError(
+            raise AppStoreError(
                 "This permission requires an explicit slot selection."
             )
 
@@ -1027,7 +1048,7 @@ def set_snap_permission(target, plug, enabled, expected_connected):
         )
 
         if current is None or current["connected"] != enabled:
-            raise AppCenterError(
+            raise AppStoreError(
                 "Snap did not reach the requested permission state."
             )
 
@@ -1036,7 +1057,7 @@ def set_snap_permission(target, plug, enabled, expected_connected):
 
 def snap_channel(value):
     if not isinstance(value, str) or len(value) > 150:
-        raise AppCenterError('Invalid Snap channel.')
+        raise AppStoreError('Invalid Snap channel.')
 
     parts = value.split('/')
     if len(parts) == 1:
@@ -1044,7 +1065,7 @@ def snap_channel(value):
 
     if (len(parts) not in (2, 3) or parts[1] not in ('stable', 'candidate', 'beta', 'edge') or
             any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.+_-]*', p) for p in parts)):
-        raise AppCenterError('Invalid Snap channel.')
+        raise AppStoreError('Invalid Snap channel.')
 
     return '/'.join(parts)
 
@@ -1055,7 +1076,7 @@ def snap_channels(info):
     for name, record in (info.get('channels') or {}).items():
         try:
             channel = snap_channel(name)
-        except AppCenterError:
+        except AppStoreError:
             continue
         revision = str(record.get('revision', ''))
 
@@ -1106,7 +1127,7 @@ def snap_items(query=None, updates=False, limit=LIMIT):
 
 def flatpak_items(query=None, updates=False):
     if not shutil.which("flatpak"):
-        raise AppCenterError("Flatpak is not installed. Install flatpak and configure a remote such as Flathub.")
+        raise AppStoreError("Flatpak is not installed. Install flatpak and configure a remote such as Flathub.")
 
     items = []
     for scope in ("user", "system"):
@@ -1181,10 +1202,10 @@ def flatpak_permissions(metadata):
     try:
         parser.read_string(metadata)
     except configparser.Error as e:
-        raise AppCenterError("Could not read this Flatpak's access metadata: " + str(e)) from None
+        raise AppStoreError("Could not read this Flatpak's access metadata: " + str(e)) from None
 
     if "Application" not in parser:
-        raise AppCenterError("This result is a Flatpak runtime or extension, not an application.")
+        raise AppStoreError("This result is a Flatpak runtime or extension, not an application.")
 
     sections = []
     for name in ("Context", "Session Bus Policy", "System Bus Policy"):
@@ -1197,7 +1218,7 @@ APPIMAGE_FEED = "https://appimage.github.io/feed.json"
 CATALOG_MAX_BYTES = 12 * 1024 * 1024
 
 def appimage_feed():
-    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cutefish-app-center"
+    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cutefish-app-store"
     cache = cache_dir / "appimage-feed.json"
 
     try:
@@ -1209,19 +1230,19 @@ def appimage_feed():
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "CutefishAppCenter/0.3.3"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.8.0"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
 
         if len(raw) > CATALOG_MAX_BYTES:
-            raise AppCenterError("The AppImage catalog exceeded its size limit.")
+            raise AppStoreError("The AppImage catalog exceeded its size limit.")
 
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-            raise AppCenterError("The AppImage catalog has an unsupported format.")
+            raise AppStoreError("The AppImage catalog has an unsupported format.")
     except (OSError, ValueError) as e:
-        raise AppCenterError("Could not load the AppImage catalog. Imported files are still available under Installed. " + str(e)) from None
+        raise AppStoreError("Could not load the AppImage catalog. Imported files are still available under Installed. " + str(e)) from None
 
     # Cache failure must not hide a successful search.
     try:
@@ -1271,7 +1292,7 @@ def appimage_catalog_link(target):
     name = target.get("name", "")
     if (not isinstance(name, str) or not name or len(name) > 300 or
             hashlib.sha256(name.encode()).hexdigest() != target.get("id")):
-        raise AppCenterError("Invalid AppImage catalog entry.")
+        raise AppStoreError("Invalid AppImage catalog entry.")
 
     return "https://appimage.github.io/" + urllib.parse.quote(name, safe="") + "/"
 
@@ -1280,14 +1301,14 @@ def appimage_items():
     migrate_legacy_library()
     result = []
 
-    for p in (data_home() / "cutefish-app-center/appimages").glob("*/metadata.json"):
+    for p in (data_home() / "cutefish-app-store/appimages").glob("*/metadata.json"):
         try:
             item = json.loads(p.read_text())
             if item.get("id") == p.parent.name and re.fullmatch(r"[a-f0-9]{64}", item["id"]):
                 if item.get('metadata_version', 0) < APPIMAGE_METADATA_VERSION:
                     try:
                         item = refresh_appimage_metadata(item['id'])
-                    except (AppCenterError, OSError):
+                    except (AppStoreError, OSError):
                         pass
                 result.append(item)
         except (OSError, ValueError, KeyError):
@@ -1300,13 +1321,13 @@ def inspect_local(filename):
     path = Path(filename).expanduser().resolve(strict=True)
 
     if not path.is_file():
-        raise AppCenterError("Choose a regular local file.")
+        raise AppStoreError("Choose a regular local file.")
 
     if path.suffix.lower() == ".deb":
         fields = run(["dpkg-deb", "--show", "--showformat=${Package}\t${Version}\t${Architecture}\t${Description}\n", str(path)]).split("\t", 3)
 
         if len(fields) != 4 or not PACKAGE.fullmatch(fields[0]):
-            raise AppCenterError("This file is not a valid Debian package.")
+            raise AppStoreError("This file is not a valid Debian package.")
 
         return dict(source="deb", id=fields[0], name=fields[0], version=fields[1],
                     architecture=fields[2], summary=fields[3].strip(), scope="system", path=str(path),
@@ -1316,7 +1337,7 @@ def inspect_local(filename):
         header = f.read(11)
 
     if header[:4] != b"\x7fELF" or header[8:11] not in (b"AI\x01", b"AI\x02"):
-        raise AppCenterError("Choose a valid .deb or AppImage file. This file does not have an AppImage header.")
+        raise AppStoreError("Choose a valid .deb or AppImage file. This file does not have an AppImage header.")
 
     return dict(source="appimage", id=file_hash(path), name=path.stem,
                 summary="Local AppImage • publisher not verified • updates managed by its publisher",
@@ -1352,10 +1373,10 @@ def flatpak_permission_target(target):
 
     if (target["source"] != "flatpak"
             or target.get("ref_kind", "app") != "app"):
-        raise AppCenterError("Expected a Flatpak application.")
+        raise AppStoreError("Expected a Flatpak application.")
 
     if flatpak_installed(target) is None:
-        raise AppCenterError("This Flatpak application is not installed.")
+        raise AppStoreError("This Flatpak application is not installed.")
 
     return [
         "flatpak", "info", "--" + target["scope"]
@@ -1370,7 +1391,7 @@ def flatpak_permission_directory(directory):
     value = run(["xdg-user-dir", directory]).strip()
 
     if not value or not Path(value).is_absolute():
-        raise AppCenterError("Could not resolve the user directory.")
+        raise AppStoreError("Could not resolve the user directory.")
 
     return value
 
@@ -1386,7 +1407,7 @@ def flatpak_permission_inventory(target):
     try:
         parser.read_string(metadata)
     except configparser.Error as error:
-        raise AppCenterError(
+        raise AppStoreError(
             "Could not read Flatpak permissions."
         ) from error
 
@@ -1408,7 +1429,7 @@ def flatpak_permission_inventory(target):
             location = flatpak_permission_directory(directory)
 
             if directory is not None and location == str(Path.home()):
-                raise AppCenterError(
+                raise AppStoreError(
                     "This directory is not separately configured."
                 )
 
@@ -1417,7 +1438,7 @@ def flatpak_permission_inventory(target):
             ]).strip()
 
             if mode not in FLATPAK_ACCESS_MODES:
-                raise AppCenterError("Unknown filesystem access mode.")
+                raise AppStoreError("Unknown filesystem access mode.")
 
             permissions.append({
                 "id": ident,
@@ -1427,7 +1448,7 @@ def flatpak_permission_inventory(target):
                 "manageable": True,
             })
 
-        except AppCenterError as error:
+        except AppStoreError as error:
             permissions.append({
                 "id": ident,
                 "label": label,
@@ -1467,14 +1488,14 @@ def set_flatpak_permission(target, ident, value, expected):
         )
 
         if permission is None:
-            raise AppCenterError("Unsupported Flatpak permission.")
+            raise AppStoreError("Unsupported Flatpak permission.")
 
         if not permission.get("manageable", True):
-            raise AppCenterError("This permission cannot be changed.")
+            raise AppStoreError("This permission cannot be changed.")
 
         if ident in FLATPAK_BINARY_PERMISSIONS:
             if type(value) is not bool or type(expected) is not bool:
-                raise AppCenterError("Invalid permission state.")
+                raise AppStoreError("Invalid permission state.")
 
             current = permission["enabled"]
 
@@ -1494,7 +1515,7 @@ def set_flatpak_permission(target, ident, value, expected):
         elif ident in FLATPAK_FILESYSTEM_PERMISSIONS:
             if (value not in FLATPAK_ACCESS_MODES
                     or expected not in FLATPAK_ACCESS_MODES):
-                raise AppCenterError("Invalid filesystem access mode.")
+                raise AppStoreError("Invalid filesystem access mode.")
 
             current = permission["mode"]
 
@@ -1508,10 +1529,10 @@ def set_flatpak_permission(target, ident, value, expected):
             state_key = "mode"
 
         else:
-            raise AppCenterError("Unsupported Flatpak permission.")
+            raise AppStoreError("Unsupported Flatpak permission.")
 
         if current != expected:
-            raise AppCenterError(
+            raise AppStoreError(
                 "Permission state changed. Reload and try again."
             )
 
@@ -1534,7 +1555,7 @@ def set_flatpak_permission(target, ident, value, expected):
         )
 
         if verified is None or verified.get(state_key) != value:
-            raise AppCenterError(
+            raise AppStoreError(
                 "The override was written, but the requested "
                 "effective permission could not be verified. "
                 "Reload permissions to inspect the current state."
@@ -1546,7 +1567,7 @@ def set_flatpak_permission(target, ident, value, expected):
 def reset_flatpak_permissions(target, confirmed):
     """Remove application-specific overrides for the current account."""
     if confirmed is not True:
-        raise AppCenterError(
+        raise AppStoreError(
             "Permission reset requires explicit confirmation."
         )
 
@@ -1566,7 +1587,7 @@ def reset_flatpak_permissions(target, confirmed):
         updated = flatpak_permission_inventory(target)
 
         if updated["has_overrides"]:
-            raise AppCenterError(
+            raise AppStoreError(
                 "Could not verify removal of application overrides."
             )
 
@@ -1576,40 +1597,40 @@ def reset_flatpak_permissions(target, confirmed):
 def validate_target(target):
     source = target.get("source")
     if source not in ("deb", "flatpak", "snap", "appimage"):
-        raise AppCenterError("Unknown software source.")
+        raise AppStoreError("Unknown software source.")
 
     ident = target.get("id", "")
     pattern = PACKAGE if source == "deb" else APPID
     if not pattern.fullmatch(ident):
-        raise AppCenterError("Invalid software identifier.")
+        raise AppStoreError("Invalid software identifier.")
 
     if source == "snap" and "requested_channel" in target:
         snap_channel(target["requested_channel"])
 
     if source == "flatpak":
         if target.get("scope") not in ("user", "system"):
-            raise AppCenterError("Choose a Flatpak installation scope.")
+            raise AppStoreError("Choose a Flatpak installation scope.")
 
         for field in ("branch", "remote"):
             if not APPID.fullmatch(target.get(field, "")):
-                raise AppCenterError("Invalid Flatpak " + field)
+                raise AppStoreError("Invalid Flatpak " + field)
 
         if target.get("arch") and not APPID.fullmatch(target["arch"]):
-            raise AppCenterError("Invalid Flatpak architecture.")
+            raise AppStoreError("Invalid Flatpak architecture.")
 
     if source == "appimage" and not re.fullmatch(r"[a-f0-9]{64}", ident):
-        raise AppCenterError("Invalid AppImage identifier.")
+        raise AppStoreError("Invalid AppImage identifier.")
 
 
 def pk_args(target, action, flags):
     pk = PackageKit()
     if target.get("path"):
         if action != "install":
-            raise AppCenterError("Local packages can only be installed from a file.")
+            raise AppStoreError("Local packages can only be installed from a file.")
 
         checked = inspect_local(target["path"])
         if checked["source"] != "deb" or checked["sha256"] != target.get("sha256"):
-            raise AppCenterError("The local package changed. Open it again before installing.")
+            raise AppStoreError("The local package changed. Open it again before installing.")
 
         return pk, "InstallFiles", "(tas)", (flags & ~2, [checked["path"]])
     if action == "update":
@@ -1617,7 +1638,7 @@ def pk_args(target, action, flags):
                    if package['id'] == target.get('package_id') and package.get('info') != 'blocked']
 
         if len(matches) != 1:
-            raise AppCenterError("This update changed or is no longer available. Reload updates and try again.")
+            raise AppStoreError("This update changed or is no longer available. Reload updates and try again.")
         pid = matches[0]
     else:
         pid = pk.resolve(target["id"], installed=action == "remove")
@@ -1631,7 +1652,7 @@ def plan(target, action):
     validate_target(target)
 
     if action not in ("install", "remove", "update", "switch-channel") or action == "switch-channel" and target["source"] != "snap":
-        raise AppCenterError("Unsupported software operation.")
+        raise AppStoreError("Unsupported software operation.")
 
     changes = []
     note = ""
@@ -1643,12 +1664,12 @@ def plan(target, action):
         changes, _ = pk.transaction(method, signature, args)
 
         if action == 'update' and not changes:
-            raise AppCenterError('Debian prepared no changes for this update. Check for updates again.')
+            raise AppStoreError('Debian prepared no changes for this update. Check for updates again.')
 
         protected = {i["id"].split(":")[0] for i in dpkg_installed() if i["protected"]}
 
         if any(c["info"] in ("remove", "removing", "obsolete", "obsoleting") and c["id"].split(";")[0] in protected for c in changes):
-            raise AppCenterError("This operation would remove an essential or protected system package.")
+            raise AppStoreError("This operation would remove an essential or protected system package.")
 
         if target.get("path"):
             note = "Local Debian packages can run installation scripts with administrator access. Only install files from a publisher you trust. Dependencies will be resolved by the system package service."
@@ -1657,7 +1678,7 @@ def plan(target, action):
 
         if action == "install" and target["id"] == "snapd":
             note += (
-                "\nAfter installation, App Center will start Snap "
+                "\nAfter installation, App Store will start Snap "
                 "services and verify initialization. Additional "
                 "administrator authorization may be required."
             )
@@ -1666,7 +1687,7 @@ def plan(target, action):
         ref = flatpak_ref(target)
 
         if target.get('ref_kind') == 'runtime' and action != 'update':
-            raise AppCenterError('Shared Flatpak runtimes can be updated here. Flatpak manages their removal.')
+            raise AppStoreError('Shared Flatpak runtimes can be updated here. Flatpak manages their removal.')
 
         if action == "install":
             metadata = run(["flatpak", "--" + target["scope"], "remote-info", "--show-metadata", "--", target["remote"], ref])
@@ -1682,11 +1703,11 @@ def plan(target, action):
             candidate = next((i for i in available if software_key(i)==software_key(selected)), None)
 
             if candidate is None:
-                raise AppCenterError('This Flatpak no longer has an available update. Check for updates again.')
+                raise AppStoreError('This Flatpak no longer has an available update. Check for updates again.')
 
             flatpak_group = flatpak_update_group(target['scope'], [dict(ref=ref)])
             if flatpak_group is None:
-                raise AppCenterError('No Flatpak changes remain to apply.')
+                raise AppStoreError('No Flatpak changes remain to apply.')
             changes, note = flatpak_group['changes'], flatpak_group['note']
     elif source == "snap":
 
@@ -1694,12 +1715,12 @@ def plan(target, action):
         if action in ('install', 'switch-channel'):
             found = snap_api('/v2/find?' + urllib.parse.urlencode({'name': target['id']}))['result']
             if len(found) != 1:
-                raise AppCenterError('Snap is no longer available.')
+                raise AppStoreError('Snap is no longer available.')
 
             channel = snap_channel(target.get('requested_channel', 'latest/stable'))
             candidate = next((c for c in snap_channels(found[0]) if c['channel'] == channel), None)
             if candidate is None:
-                raise AppCenterError('This Snap channel is no longer available. Reload the app details.')
+                raise AppStoreError('This Snap channel is no longer available. Reload the app details.')
 
             target = dict(target, requested_channel=channel, offered_revision=candidate['revision'])
             confinement = candidate['confinement']
@@ -1709,17 +1730,17 @@ def plan(target, action):
                 tracking = snap_channel(installed.get('tracking-channel') or installed.get('channel', 'stable'))
 
                 if tracking == channel:
-                    raise AppCenterError('This app already tracks that channel. Reload the app details.')
+                    raise AppStoreError('This app already tracks that channel. Reload the app details.')
                 target.update(previous_channel=tracking, previous_revision=str(installed.get('revision', '')))
         else:
             record = snap_api(path)['result']
 
             if action == 'remove' and record.get('type') in ('base', 'core', 'os', 'snapd', 'kernel', 'gadget'):
-                raise AppCenterError('This is a protected Snap system component.')
+                raise AppStoreError('This is a protected Snap system component.')
 
             confinement = record.get('confinement', 'strict')
         if confinement == "devmode":
-            raise AppCenterError("Developer mode snaps are not supported by this version.")
+            raise AppStoreError("Developer mode snaps are not supported by this version.")
 
         target = dict(target, confinement=confinement)
         note = ("Classic confinement: this app has broad access to your files and system, similar to a native application." if confinement == "classic" else "This snap uses strict confinement.")
@@ -1735,12 +1756,12 @@ def plan(target, action):
         changes = [{"info": action, "id": target["id"], "summary": target.get("name", target["id"])}]
     else:
         if action == "update":
-            raise AppCenterError("This AppImage has no store-managed update source. Download a new version from its publisher and import it.")
+            raise AppStoreError("This AppImage has no store-managed update source. Download a new version from its publisher and import it.")
 
         if action == "install":
             checked = inspect_local(target.get("path", ""))
             if checked["source"] != "appimage" or checked["id"] != target["id"]:
-                raise AppCenterError("The AppImage changed. Open it again.")
+                raise AppStoreError("The AppImage changed. Open it again.")
             note = "The publisher is not verified. AppImages can access your files. Importing copies the file into your store library and adds a menu entry. It will not run the application."
         else:
             note = "Removes the store's copy and menu entry. The original download and application data are kept."
@@ -1766,11 +1787,11 @@ def fingerprint(plan_data):
 def flatpak_ref(target):
     arch = target.get("arch") or run(["flatpak", "--default-arch"]).strip()
     if not APPID.fullmatch(arch):
-        raise AppCenterError("Invalid Flatpak architecture.")
+        raise AppStoreError("Invalid Flatpak architecture.")
 
     kind = target.get('ref_kind', 'app')
     if kind not in ('app', 'runtime'):
-        raise AppCenterError('Invalid Flatpak reference kind.')
+        raise AppStoreError('Invalid Flatpak reference kind.')
 
     return kind + "/" + target["id"] + "/" + arch + "/" + target["branch"]
 
@@ -1780,7 +1801,7 @@ def stream_command(args):
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, env=ENV, stdin=subprocess.DEVNULL)
     except OSError as e:
-        raise AppCenterError(str(e)) from None
+        raise AppStoreError(str(e)) from None
 
     tail = []
     for line in process.stdout:
@@ -1791,7 +1812,7 @@ def stream_command(args):
             progress(text)
 
     if process.wait():
-        raise AppCenterError("\n".join(tail))
+        raise AppStoreError("\n".join(tail))
 
 
 def desktop_quote(path):
@@ -1839,7 +1860,7 @@ def archive_output(path, offset, options, members=(), limit=65536):
     """Read bounded metadata through the archive tool, never the AppImage."""
 
     if not shutil.which('unsquashfs') or not shutil.which('prlimit'):
-        raise AppCenterError('Install squashfs-tools and util-linux to read AppImage artwork.')
+        raise AppStoreError('Install squashfs-tools and util-linux to read AppImage artwork.')
 
     args = ['prlimit', '--fsize=' + str(limit + 1), '--as=536870912', '--cpu=10', '--',
             'unsquashfs', '-processors', '1', '-data-queue', '8', '-frag-queue', '8',
@@ -1850,14 +1871,14 @@ def archive_output(path, offset, options, members=(), limit=65536):
             result = subprocess.run(args, stdout=output, stderr=subprocess.DEVNULL,
                                     stdin=subprocess.DEVNULL, env=ENV, timeout=15)
         except subprocess.TimeoutExpired:
-            raise AppCenterError('Reading AppImage metadata timed out.') from None
+            raise AppStoreError('Reading AppImage metadata timed out.') from None
         if result.returncode:
-            raise AppCenterError('The embedded metadata could not be read within its limits.')
+            raise AppStoreError('The embedded metadata could not be read within its limits.')
 
         output.seek(0)
         data = output.read(limit + 1)
         if len(data) > limit:
-            raise AppCenterError('The embedded metadata exceeded its size limit.')
+            raise AppStoreError('The embedded metadata exceeded its size limit.')
 
         return data
 
@@ -1965,7 +1986,7 @@ def embedded_appimage_metadata(path):
                     icon_name = entry.get('Icon', '')
 
                 break
-            except (AppCenterError, UnicodeError, configparser.Error, KeyError):
+            except (AppStoreError, UnicodeError, configparser.Error, KeyError):
                 continue
 
         candidates = []
@@ -1985,12 +2006,12 @@ def embedded_appimage_metadata(path):
                 if len(data) <= ICON_MAX_BYTES and (suffix := icon_format(data)):
                     artwork = data
                     break
-            except (AppCenterError, OSError, EOFError):
+            except (AppStoreError, OSError, EOFError):
                 continue
 
         if artwork is None:
             fields['metadata_note'] = 'No supported embedded icon was found; a generic icon is used.'
-    except (AppCenterError, OSError, ValueError, struct.error):
+    except (AppStoreError, OSError, ValueError, struct.error):
         fields['metadata_note'] = 'Embedded details could not be read; a generic icon is used.'
     return fields, artwork, suffix
 
@@ -2014,7 +2035,7 @@ def appimage_launcher(meta):
 
 def atomic_file(path, data, mode=0o600, *, durable=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.cutefish-app-center-')
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.cutefish-app-store-')
 
     try:
         with os.fdopen(fd, 'wb') as output:
@@ -2049,20 +2070,20 @@ def appimage_details(meta, archive, output_dir, final_dir):
 
 def refresh_appimage_metadata(ident):
     if not re.fullmatch(r'[a-f0-9]{64}', ident):
-        raise AppCenterError('Invalid AppImage identifier.')
+        raise AppStoreError('Invalid AppImage identifier.')
 
     with mutation_lock():
         dest = state_dir() / 'appimages' / ident
         if dest.is_symlink() or not dest.is_dir():
-            raise AppCenterError('This AppImage is not in the managed library.')
+            raise AppStoreError('This AppImage is not in the managed library.')
 
         archive = dest / 'application.AppImage'
         if archive.is_symlink() or file_hash(archive) != ident:
-            raise AppCenterError('The managed AppImage changed. Import the downloaded file again.')
+            raise AppStoreError('The managed AppImage changed. Import the downloaded file again.')
 
         old = json.loads((dest / 'metadata.json').read_text())
         meta = appimage_details(old, archive, dest, dest)
-        launcher = data_home() / 'applications' / ('org.cutefish.AppCenter.AppImage-' + ident + '.desktop')
+        launcher = data_home() / 'applications' / ('org.cutefish.AppStore.AppImage-' + ident + '.desktop')
         atomic_file(launcher, appimage_launcher(meta), 0o644)
         atomic_file(dest / 'metadata.json', json.dumps(meta))
 
@@ -2074,23 +2095,23 @@ def import_appimage(target):
     checked = inspect_local(target["path"])
 
     if checked["id"] != target["id"]:
-        raise AppCenterError("The AppImage changed. Open it again.")
+        raise AppStoreError("The AppImage changed. Open it again.")
 
     root = state_dir() / "appimages"
     root.mkdir(exist_ok=True)
 
     dest = root / target["id"]
     if dest.exists():
-        raise AppCenterError("This AppImage is already imported.")
+        raise AppStoreError("This AppImage is already imported.")
 
     staging = Path(tempfile.mkdtemp(prefix=".import-", dir=root))
-    launcher = data_home() / "applications" / ("org.cutefish.AppCenter.AppImage-" + target["id"] + ".desktop")
+    launcher = data_home() / "applications" / ("org.cutefish.AppStore.AppImage-" + target["id"] + ".desktop")
     committed = False
 
     try:
         shutil.copyfile(checked["path"], staging / "application.AppImage")
         if file_hash(staging / "application.AppImage") != target["id"]:
-            raise AppCenterError("The file changed while being copied.")
+            raise AppStoreError("The file changed while being copied.")
 
         (staging / "application.AppImage").chmod(0o755)
         meta = dict(checked, installed=True, path=str(dest / "application.AppImage"))
@@ -2117,7 +2138,7 @@ UPDATE_HISTORY_WRITE_WARNING = 'Update history could not be saved. Check for upd
 
 
 def read_update_history():
-    path = state_dir() / 'update-history.json'
+    path = user_record(data_home(), 'update-history.json')
 
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -2162,7 +2183,7 @@ def save_update_history(entries):
     while entries:
         data = json.dumps(dict(version=1, entries=entries), ensure_ascii=False).encode()
         if len(data) <= UPDATE_HISTORY_MAX_BYTES:
-            atomic_file(state_dir() / 'update-history.json', data, durable=True)
+            atomic_file(user_record(data_home(), 'update-history.json'), data, durable=True)
             return
 
         entries.pop()
@@ -2170,7 +2191,7 @@ def save_update_history(entries):
 
 
 def interrupted_update_message(entry):
-    lines = ['App Center stopped tracking this update before its result was confirmed.']
+    lines = ['App Store stopped tracking this update before its result was confirmed.']
 
     if entry['completed']:
         lines.append('Completed: ' + ', '.join(entry['completed']) + '.')
@@ -2258,7 +2279,7 @@ def apply(approved):
         current = plan(approved["target"], approved["action"])
 
         if current["fingerprint"] != approved.get("fingerprint"):
-            raise AppCenterError("The software or dependency plan changed. Review the operation again.")
+            raise AppStoreError("The software or dependency plan changed. Review the operation again.")
 
         target = current['target']
         if current['action'] != 'update':
@@ -2360,16 +2381,16 @@ def apply_software_plan(current, restarts, before_update=None):
             installed = snap_api('/v2/snaps/' + urllib.parse.quote(target['id'], safe=''))['result']
             tracking = snap_channel(installed.get('tracking-channel') or installed.get('channel', 'stable'))
             if tracking != target['requested_channel'] or str(installed.get('revision')) != target['offered_revision']:
-                raise AppCenterError('Snap completed without reaching the reviewed channel and revision. Reload the app and check its tracking channel.')
+                raise AppStoreError('Snap completed without reaching the reviewed channel and revision. Reload the app and check its tracking channel.')
     elif action == "install":
         import_appimage(target)
     else:
         dest = state_dir() / "appimages" / target["id"]
         if dest.is_symlink():
-            raise AppCenterError("Invalid managed AppImage directory.")
+            raise AppStoreError("Invalid managed AppImage directory.")
         if not dest.is_dir():
-            raise AppCenterError("This AppImage is no longer in the store library.")
-        (data_home() / "applications" / ("org.cutefish.AppCenter.AppImage-" + target["id"] + ".desktop")).unlink(missing_ok=True)
+            raise AppStoreError("This AppImage is no longer in the store library.")
+        (data_home() / "applications" / ("org.cutefish.AppStore.AppImage-" + target["id"] + ".desktop")).unlink(missing_ok=True)
         shutil.rmtree(dest)
     restart, notice = restart_notice(restarts)
     return {"message": "Operation completed." + (' ' + notice if notice else ''), "restart": restart}
@@ -2439,7 +2460,7 @@ def debian_version_compare(left, operator, right):
     result = subprocess.run(['dpkg', '--compare-versions', left, operator, right],
                             capture_output=True, timeout=5, env=ENV)
     if result.returncode not in (0, 1):
-        raise AppCenterError('Could not compare Debian package versions.')
+        raise AppStoreError('Could not compare Debian package versions.')
 
     return result.returncode == 0
 
@@ -2476,7 +2497,7 @@ def verify_debian_updates(package_ids):
         if len(missing) > 5:
             names += f' and {len(missing) - 5} more'
 
-        raise AppCenterError(f'Debian did not install the reviewed versions for {names}. Check for updates again.')
+        raise AppStoreError(f'Debian did not install the reviewed versions for {names}. Check for updates again.')
 
 
 def management_sources():
@@ -2508,7 +2529,7 @@ def debian_desktop_packages():
     result = {}
     try:
         ownership = run(['dpkg-query', '--search', '/usr/share/applications/*.desktop'])
-    except AppCenterError:
+    except AppStoreError:
         return result
 
     for line in ownership.splitlines():
@@ -2536,7 +2557,7 @@ def flatpak_api(scope):
         installation = Flatpak.Installation.new_user(None) if scope == 'user' else Flatpak.Installation.new_system(None)
         return Flatpak, GLib, installation
     except (ImportError, ValueError) as error:
-        raise AppCenterError('Flatpak management needs gir1.2-flatpak-1.0. ' + str(error)) from None
+        raise AppStoreError('Flatpak management needs gir1.2-flatpak-1.0. ' + str(error)) from None
 
 
 def management_flatpaks(updates=False, refresh=False, scopes=('user', 'system'), *, interactive=True):
@@ -2573,7 +2594,7 @@ def management_flatpaks(updates=False, refresh=False, scopes=('user', 'system'),
                 item['install_key'] = software_key(item)
                 items.append(item)
         except GLib.Error as error:
-            raise AppCenterError(str(error)) from None
+            raise AppStoreError(str(error)) from None
     return items
 
 
@@ -2685,7 +2706,7 @@ UPDATE_PREVIEW_FIELDS = (
 
 
 def update_check_path():
-    return data_home() / 'cutefish-app-center/update-check.json'
+    return user_record(data_home(), 'update-check.json')
 
 
 def read_update_check():
@@ -2805,7 +2826,7 @@ def check_protected_changes(changes):
     if removed:
         protected = {i['id'].split(':')[0] for i in dpkg_installed() if i.get('protected')}
         if removed & protected:
-            raise AppCenterError('These updates would remove an essential or protected system package.')
+            raise AppStoreError('These updates would remove an essential or protected system package.')
 
 
 def debian_update_group(items):
@@ -2816,7 +2837,7 @@ def debian_update_group(items):
 
     changes, _ = PackageKit().transaction('UpdatePackages', '(tas)', (6, ids))
     if not changes:
-        raise AppCenterError('Debian prepared no changes for these updates. Check for updates again.')
+        raise AppStoreError('Debian prepared no changes for these updates. Check for updates again.')
 
     check_protected_changes(changes)
     labels = {i['package_id']: i for i in items}
@@ -2836,7 +2857,7 @@ def flatpak_operations(transaction):
     for operation in transaction.get_operations():
         kind = int(operation.get_operation_type())
         if kind not in (0, 1, 2, 3):
-            raise AppCenterError('Unsupported Flatpak update operation.')
+            raise AppStoreError('Unsupported Flatpak update operation.')
 
         result.append(dict(info={0:'install', 1:'update', 2:'install', 3:'remove'}[kind], id=operation.get_ref(),
                            name=operation.get_ref().split('/')[1], remote=operation.get_remote() or '',
@@ -2903,10 +2924,10 @@ def flatpak_update_group(scope, targets, approved=None, report=None):
             tx.run(None)
         except GLib.Error as error:
             if approved is not None or not state['ready']:
-                raise AppCenterError(state['error'] or str(error)) from None
+                raise AppStoreError(state['error'] or str(error)) from None
 
         if state['error']:
-            raise AppCenterError(state['error'])
+            raise AppStoreError(state['error'])
         if approved is not None:
             return
 
@@ -2919,7 +2940,7 @@ def flatpak_update_group(scope, targets, approved=None, report=None):
         return dict(source='flatpak', scope=scope, name='Flatpak · ' + scope, targets=resolved,
                     changes=state['changes'], note='Includes the listed applications, runtimes and required related components. New software sources are not added.')
     except GLib.Error as error:
-        raise AppCenterError(str(error)) from None
+        raise AppStoreError(str(error)) from None
     finally:
         os.umask(old_umask)
 
@@ -2939,11 +2960,11 @@ def prepare_all_updates():
     inventory = management_inventory(updates=True)
 
     if not inventory['complete']:
-        raise AppCenterError('Could not check every configured update source. No updates have been applied.\n' + '\n'.join(inventory['warnings']))
+        raise AppStoreError('Could not check every configured update source. No updates have been applied.\n' + '\n'.join(inventory['warnings']))
 
     items = [i for i in inventory['items'] if not i.get('update_blocked')]
     if len(items) > 10000:
-        raise AppCenterError('Too many updates for one review. Use the system package tools to complete these updates.')
+        raise AppStoreError('Too many updates for one review. Use the system package tools to complete these updates.')
 
     groups = []
 
@@ -3001,13 +3022,13 @@ def wait_snap_update(reply, report=None):
 
     change_id = str(reply.get('change', ''))
     if not change_id.isdigit():
-        raise AppCenterError('Invalid Snap change identifier.')
+        raise AppStoreError('Invalid Snap change identifier.')
 
     while True:
         change = snap_api('/v2/changes/' + change_id)['result']
         if change.get('ready'):
             if change.get('err') or change.get('status') != 'Done':
-                raise AppCenterError(change.get('err') or 'Snap transaction did not complete.')
+                raise AppStoreError(change.get('err') or 'Snap transaction did not complete.')
             return
 
         task = next((task for task in change.get('tasks', []) if task.get('status') == 'Doing'), {})
@@ -3026,13 +3047,13 @@ def wait_snap_update(reply, report=None):
 
 def apply_all_updates(approved):
     if not isinstance(approved, dict) or not re.fullmatch(r'[a-f0-9]{64}', str(approved.get('fingerprint', ''))):
-        raise AppCenterError('Review all updates before applying them.')
+        raise AppStoreError('Review all updates before applying them.')
 
     with mutation_lock() as history:
         progress('Checking the reviewed updates…')
         current = prepare_all_updates()
         if current['fingerprint'] != approved['fingerprint']:
-            raise AppCenterError('Available updates or dependencies changed. Review all updates again; nothing has been applied.')
+            raise AppStoreError('Available updates or dependencies changed. Review all updates again; nothing has been applied.')
 
         completed, errors, pending, restarts = [], [], [], []
         groups = current['groups']
@@ -3066,7 +3087,7 @@ def apply_all_updates(approved):
                     check_protected_changes(changes)
 
                     if changes_identity(changes) != changes_identity(group['changes']):
-                        raise AppCenterError('Debian dependency changes no longer match the review.')
+                        raise AppStoreError('Debian dependency changes no longer match the review.')
 
                     before_source(index, group, remaining)
                     _, restart = PackageKit().transaction('UpdatePackages', '(tas)', (2, group['targets']), report=report)
@@ -3078,7 +3099,7 @@ def apply_all_updates(approved):
                 else:
                     latest = snap_update_group(management_provider('snap', updates=True))
                     if not latest or latest['targets'] != group['targets']:
-                        raise AppCenterError('Snap updates changed. Review all updates again.')
+                        raise AppStoreError('Snap updates changed. Review all updates again.')
 
                     report('Starting the Snap refresh. Approve any administrator prompt.', phase='working')
                     before_source(index, group, remaining)
@@ -3138,7 +3159,7 @@ def read_preferences():
 
     if not config.is_absolute():
         config = Path.home() / '.config'
-    path = Path(os.environ.get('CUTEFISH_APP_CENTER_PREFERENCES') or config / 'cutefish-app-center/preferences.json')
+    path = Path(os.environ.get('CUTEFISH_APP_STORE_PREFERENCES') or user_record(config, 'preferences.json'))
 
     try:
         if path.stat().st_size > 1024 * 1024:
@@ -3189,7 +3210,7 @@ SNAP_BETA_SEARCH_LIMIT = 24
 
 def cached_snap_channels(ident):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', ident):
-        raise AppCenterError('Invalid Snap catalog identifier.')
+        raise AppStoreError('Invalid Snap catalog identifier.')
     path = cache_home() / 'snap-channels' / (ident + '-' + os.uname().machine + '.json')
 
     try:
@@ -3197,7 +3218,7 @@ def cached_snap_channels(ident):
             value = json.loads(path.read_text())
             if isinstance(value, list) and all(isinstance(c, dict) and c.get('channel') == snap_channel(c.get('channel')) and str(c.get('revision', '')).isdigit() for c in value):
                 return value
-    except (OSError, ValueError, TypeError, AppCenterError):
+    except (OSError, ValueError, TypeError, AppStoreError):
         pass
 
     records = snap_api('/v2/find?' + urllib.parse.urlencode({'name': ident}))['result']
@@ -3252,7 +3273,7 @@ def search_provider(source, query):
                         try:
                             candidate = future.result()
                             if candidate:items.append(candidate)
-                        except AppCenterError as error:
+                        except AppStoreError as error:
                             if not warnings:warnings.append('Snap beta availability could not be checked for some matches: ' + str(error))
 
             if len(candidates) == SNAP_BETA_SEARCH_LIMIT:
@@ -3264,12 +3285,12 @@ def search_provider(source, query):
 def listing(request):
     mode = request.get("mode", "installed")
     if mode not in ("search", "installed", "updates"):
-        raise AppCenterError("Unknown store view.")
+        raise AppStoreError("Unknown store view.")
 
     query = request.get("query", "").strip()[:200]
 
     if request.get("source", "all") not in ("all", "deb", "flatpak", "snap", "appimage"):
-        raise AppCenterError("Unknown software source.")
+        raise AppStoreError("Unknown software source.")
 
     sources = [request["source"]] if request.get("source", "all") != "all" else ["deb", "flatpak", "snap", "appimage"]
     items, warnings = [], []
@@ -3310,7 +3331,7 @@ def listing(request):
 # Details are read-only. Only launch_installed starts an application, after a
 # fresh installation/launcher check; no command from a catalog is executed.
 def cache_home():
-    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'cutefish-app-center'
+    return Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'cutefish-app-store'
 
 
 def public_https(url, resolve=False):
@@ -3340,7 +3361,7 @@ def public_https(url, resolve=False):
 class ArtworkRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not public_https(newurl, resolve=True):
-            raise AppCenterError('The artwork URL is not a public HTTPS address.')
+            raise AppStoreError('The artwork URL is not a public HTTPS address.')
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -3447,12 +3468,12 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'CutefishAppCenter/0.3.3'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.8.0'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
         return store_artwork(key, raw, stale)
-    except (OSError, ValueError, AppCenterError):
+    except (OSError, ValueError, AppStoreError):
         return stale
 
 
@@ -3550,7 +3571,7 @@ def load_catalog_icon(key):
             return store_artwork(key, response.read(6 * 1024 * 1024 + 1), stale)
         finally:
             conn.close()
-    except (OSError, ValueError, TypeError, AppCenterError, http.client.HTTPException):
+    except (OSError, ValueError, TypeError, AppStoreError, http.client.HTTPException):
         return stale
 
 
@@ -3558,7 +3579,7 @@ def list_icons(request):
     keys = request.get('keys')
     if (not isinstance(keys, list) or len(keys) > 16 or
             any(not isinstance(key, str) or not re.fullmatch(r'[a-f0-9]{64}', key) for key in keys)):
-        raise AppCenterError('Invalid icon request.')
+        raise AppStoreError('Invalid icon request.')
 
     # Individual completions let a slow source leave the other rows responsive.
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
@@ -3569,7 +3590,7 @@ def list_icons(request):
                 path = future.result()
                 if path:
                     emit(dict(event='icon', key=pending[future], path=path))
-            except (OSError, ValueError, AppCenterError):
+            except (OSError, ValueError, AppStoreError):
                 pass
 
     return {}
@@ -3592,7 +3613,7 @@ def detail_artwork(item, metadata):
     def load(job):
         try:
             return cached_artwork(job[1])
-        except (OSError, ValueError, AppCenterError):
+        except (OSError, ValueError, AppStoreError):
             return ''
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
@@ -3625,7 +3646,7 @@ def deb_installed(ident):
     try:
         value = run(['dpkg-query', '--show', '--showformat=${db:Status-Status}\t${Version}\n', '--', ident]).strip().split('\t')
         return value[1] if len(value) == 2 and value[0] == 'installed' else ''
-    except AppCenterError:
+    except AppStoreError:
         return ''
 
 
@@ -3681,7 +3702,7 @@ def launch_spec(target):
     elif source == 'snap':
         try:
             installed = snap_api('/v2/snaps/' + urllib.parse.quote(ident, safe=''))['result']
-        except AppCenterError:
+        except AppStoreError:
             return None
 
         if installed.get('status') not in ('active', 'installed'):
@@ -3696,7 +3717,7 @@ def launch_spec(target):
         if not image.is_file() or image.is_symlink():
             return None
 
-        candidates = [str(data_home() / 'applications' / ('org.cutefish.AppCenter.AppImage-' + ident + '.desktop'))]
+        candidates = [str(data_home() / 'applications' / ('org.cutefish.AppStore.AppImage-' + ident + '.desktop'))]
 
     candidates = [p for p in candidates if visible_desktop(p)]
     return dict(kind='desktop', path=candidates[0]) if candidates else None
@@ -3715,12 +3736,12 @@ def launch_desktop(path):
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise AppCenterError(
+        raise AppStoreError(
             'The application launcher could not be started.'
         ) from error
 
     if result.returncode != 0:
-        raise AppCenterError(
+        raise AppStoreError(
             'The application launcher could not be started.'
         )
 
@@ -3728,7 +3749,7 @@ def launch_desktop(path):
 def launch_installed(target):
     spec = launch_spec(target)
     if spec is None:
-        raise AppCenterError('This installation has no available application launcher. Reload the store and try again.')
+        raise AppStoreError('This installation has no available application launcher. Reload the store and try again.')
 
     if spec['kind'] == 'flatpak':
         subprocess.Popen(['flatpak', '--' + target['scope'], 'run', '--arch=' + spec['arch'],
@@ -3785,13 +3806,13 @@ def app_details(target, artwork=True):
 
         try:
             installed = snap_api('/v2/snaps/' + urllib.parse.quote(ident, safe=''))['result']
-        except AppCenterError:
+        except AppStoreError:
             pass
 
         try:
             records = snap_api('/v2/find?' + urllib.parse.urlencode({'name': ident}))['result']
             info = next((r for r in records if r.get('name') == ident), installed or {})
-        except AppCenterError:
+        except AppStoreError:
             info = installed or {}
             warnings.append('Store details are unavailable; showing installed information.')
 
@@ -3826,7 +3847,7 @@ def app_details(target, artwork=True):
                       and hashlib.sha256(e['name'].encode()).hexdigest() == ident), None)
 
         if entry is None:
-            raise AppCenterError('This AppImage catalog entry is no longer available.')
+            raise AppStoreError('This AppImage catalog entry is no longer available.')
 
         base_url = 'https://appimage.github.io/database/'
         icons = entry.get('icons') or []
@@ -3861,7 +3882,7 @@ def app_details(target, artwork=True):
 
             if not item.get('icon') or item.get('icon', '').startswith('application-x-'):
                 item['icon'] = metadata_text(entry.get('Icon', 'application-x-executable'), 1024)
-    except (OSError, AppCenterError, KeyError, configparser.Error, UnicodeError):
+    except (OSError, AppStoreError, KeyError, configparser.Error, UnicodeError):
         item['can_open'] = False
 
     if not public_https(item.get('homepage', '')):
@@ -3910,7 +3931,7 @@ def discover_apps():
                     if key in refs and appid.casefold() in wanted and flatpak_catalog_release(dict(remote=remote, branch=branch, catalog_release=remote_releases.get(remote))) == catalog_releases().get('flatpak', 'stable'):
                         candidates.append(dict(meta, source='flatpak', id=appid, scope=scope,
                                                remote=remote, arch=ref_arch, branch=branch))
-        except AppCenterError as error:
+        except AppStoreError as error:
             warnings.append('Flatpak: ' + str(error))
 
     packages = sorted({name for _, _, _, names in FEATURED_APPS for name in names})
@@ -3927,7 +3948,7 @@ def discover_apps():
                             scope='system', icon='application-x-deb')
                 item.update(metadata.get(name, {}))
                 candidates.append(item)
-    except AppCenterError as error:
+    except AppStoreError as error:
         warnings.append('Debian: ' + str(error))
 
     result = []
@@ -3960,15 +3981,24 @@ def migrate_legacy_library():
     if str(root) in _MIGRATING:
         return
 
-    legacy = data_home() / 'cutefish-store'
+    migrate_imports(root, 'cutefish-app-center', 'org.cutefish.AppCenter')
+    migrate_imports(root, 'cutefish-store', 'org.cutefish.Store')
+
+
+def migrate_imports(root, package, app_id):
+    legacy = data_home() / package
+    launcher_prefix = app_id + '.AppImage-'
     applications = data_home() / 'applications'
-    old_launchers = list(applications.glob('org.cutefish.Store.AppImage-*.desktop'))
+    old_launchers = list(applications.glob(launcher_prefix + '*.desktop'))
     old_library = legacy / 'appimages'
 
-    if not old_library.exists() and not old_launchers:
+    if legacy.is_symlink() or old_library.is_symlink():
+        raise AppStoreError('The older AppImage library is a symbolic link and cannot be migrated automatically.')
+
+    # A migrated library may remain as an empty folder or contain backups.
+    # Do not acquire the transaction lock again during a subsequent import.
+    if not old_launchers and not any(re.fullmatch(r'[a-f0-9]{64}', p.name) for p in old_library.glob('*')):
         return
-    if old_library.is_symlink():
-        raise AppCenterError('The older AppImage library is a symbolic link and cannot be migrated automatically.')
 
     _MIGRATING.add(str(root))
 
@@ -3977,36 +4007,31 @@ def migrate_legacy_library():
             fcntl.flock(migration, fcntl.LOCK_EX)
             legacy.mkdir(parents=True, exist_ok=True)
 
-            with open(legacy / 'transaction.lock', 'a') as previous, mutation_lock():
-                try:
-                    fcntl.flock(previous, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise AppCenterError('Finish the operation in Cutefish Store before migrating its AppImage library.') from None
-
+            with mutation_lock(migrating=legacy):
                 library = root / 'appimages'
                 library.mkdir(exist_ok=True)
                 if library.is_symlink():
-                    raise AppCenterError('The application library is a symbolic link.')
+                    raise AppStoreError('The application library is a symbolic link.')
 
                 entries = {p.name: p for p in old_library.glob('*') if re.fullmatch(r'[a-f0-9]{64}', p.name)}
 
                 # Include moved entries whose launcher rewrite was interrupted.
                 for launcher in old_launchers:
-                    ident = launcher.name.removeprefix('org.cutefish.Store.AppImage-').removesuffix('.desktop')
+                    ident = launcher.name.removeprefix(launcher_prefix).removesuffix('.desktop')
                     if re.fullmatch(r'[a-f0-9]{64}', ident) and ident not in entries:
                         entries[ident] = library / ident
 
                 for ident, source in entries.items():
                     if source.is_symlink() or not source.is_dir():
-                        raise AppCenterError('An older AppImage import has an invalid directory.')
+                        raise AppStoreError('An older AppImage import has an invalid directory.')
 
                     archive = source / 'application.AppImage'
                     if archive.is_symlink() or file_hash(archive) != ident:
-                        raise AppCenterError('An older AppImage import changed. Its original file has been preserved.')
+                        raise AppStoreError('An older AppImage import changed. Its original file has been preserved.')
 
                     original = json.loads((source / 'metadata.json').read_text())
                     if original.get('id') != ident:
-                        raise AppCenterError('An older AppImage import has invalid metadata.')
+                        raise AppStoreError('An older AppImage import has invalid metadata.')
 
                     destination = library / ident
                     duplicate = False
@@ -4014,11 +4039,11 @@ def migrate_legacy_library():
                     if source != destination:
                         if destination.exists():
                             if destination.is_symlink() or (destination / 'application.AppImage').is_symlink() or file_hash(destination / 'application.AppImage') != ident:
-                                raise AppCenterError('A different file occupies the new AppImage library entry.')
+                                raise AppStoreError('A different file occupies the new AppImage library entry.')
 
                             original = json.loads((destination / 'metadata.json').read_text())
                             if original.get('id') != ident:
-                                raise AppCenterError('The new AppImage library entry has invalid metadata.')
+                                raise AppStoreError('The new AppImage library entry has invalid metadata.')
 
                             duplicate = True
                         else:
@@ -4042,10 +4067,10 @@ def migrate_legacy_library():
                             meta['icon'] = 'application-x-executable'
 
                     meta.setdefault('icon', 'application-x-executable')
-                    new_launcher = applications / ('org.cutefish.AppCenter.AppImage-' + ident + '.desktop')
+                    new_launcher = applications / ('org.cutefish.AppStore.AppImage-' + ident + '.desktop')
                     atomic_file(new_launcher, appimage_launcher(meta), 0o644)
                     atomic_file(destination / 'metadata.json', json.dumps(meta))
-                    (applications / ('org.cutefish.Store.AppImage-' + ident + '.desktop')).unlink(missing_ok=True)
+                    (applications / (launcher_prefix + ident + '.desktop')).unlink(missing_ok=True)
 
                     if duplicate:
                         source.rename(old_library / ('.migrated-' + ident))
@@ -4098,18 +4123,18 @@ def plan_debian_release(release):
     try:
         return debian_release_system().plan(release)
     except Exception as error:
-        raise AppCenterError(str(error)) from None
+        raise AppStoreError(str(error)) from None
 
 
 def apply_debian_release(approved):
     if not isinstance(approved, dict):
-        raise AppCenterError('Invalid Debian release review.')
+        raise AppStoreError('Invalid Debian release review.')
 
     with mutation_lock():
         current = plan_debian_release(approved.get('release'))
 
         if current['fingerprint'] != approved.get('fingerprint'):
-            raise AppCenterError('Debian source configuration changed. Review the switch again.')
+            raise AppStoreError('Debian source configuration changed. Review the switch again.')
 
         invalidate_update_check()
         helper = str(Path(__file__).with_name('debian_sources_helper.py'))
@@ -4118,15 +4143,15 @@ def apply_debian_release(approved):
             result = subprocess.run(['/usr/bin/pkexec', helper], input=json.dumps(dict(release=current['release'],fingerprint=current['fingerprint']))+'\n',
                                     capture_output=True, text=True, timeout=180)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise AppCenterError('Could not complete Debian source authorization: '+str(error)) from None
+            raise AppStoreError('Could not complete Debian source authorization: '+str(error)) from None
 
         try:
             data = json.loads(result.stdout)
         except ValueError:
-            raise AppCenterError('Debian source changes were not completed. Authorization may have been canceled. '+result.stderr[-1000:]) from None
+            raise AppStoreError('Debian source changes were not completed. Authorization may have been canceled. '+result.stderr[-1000:]) from None
 
         if result.returncode or not data.get('ok'):
-            raise AppCenterError(data.get('error','Debian source changes were not completed.'))
+            raise AppStoreError(data.get('error','Debian source changes were not completed.'))
 
         return dict(message=data['message'])
 
@@ -4143,12 +4168,12 @@ def snap_provider_readiness():
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise AppCenterError(
+        raise AppStoreError(
             "Could not verify Snap initialization."
         ) from error
 
     if seeded.returncode != 0:
-        raise AppCenterError(
+        raise AppStoreError(
             "Snap initialization has not completed."
         )
 
@@ -4190,7 +4215,7 @@ def software_sources():
                 version=info.get('version', ''),
                 confinement=info.get('confinement', 'unknown'),
             )
-        except AppCenterError as error:
+        except AppStoreError as error:
             provider['error'] = display_source(error)
 
     providers.append(provider)
@@ -4206,18 +4231,18 @@ def software_sources():
 
 def source_identity(target):
     if not isinstance(target, dict) or target.get('source') not in ('deb', 'flatpak', 'snap'):
-        raise AppCenterError('Invalid software source.')
+        raise AppStoreError('Invalid software source.')
 
     source, ident, scope = target['source'], target.get('id'), target.get('scope', 'system')
 
     if not isinstance(ident, str) or not ident or len(ident) > 4096 or any(ord(c) < 32 for c in ident):
-        raise AppCenterError('Invalid software source identifier.')
+        raise AppStoreError('Invalid software source identifier.')
 
     if scope not in ('user', 'system') or source != 'flatpak' and scope != 'system':
-        raise AppCenterError('Invalid software source scope.')
+        raise AppStoreError('Invalid software source scope.')
 
     if source in ('flatpak', 'snap') and not APPID.fullmatch(ident):
-        raise AppCenterError('Invalid software source name.')
+        raise AppStoreError('Invalid software source name.')
 
     return dict(source=source, id=ident, scope=scope)
 
@@ -4225,23 +4250,23 @@ def source_identity(target):
 class RepositoryRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not public_https(newurl, resolve=True):
-            raise AppCenterError('Repository files must use public HTTPS addresses.')
+            raise AppStoreError('Repository files must use public HTTPS addresses.')
 
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
-        raise AppCenterError('Enter a public HTTPS .flatpakrepo address without login credentials.')
+        raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'Cutefish-App-Center/0.5'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.8.0'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:
             data = response.read(256 * 1024 + 1)
 
         if len(data) > 256 * 1024:
-            raise AppCenterError('The repository file is too large.')
+            raise AppStoreError('The repository file is too large.')
 
         config = configparser.ConfigParser(interpolation=None)
         config.read_string(data.decode('utf-8'))
@@ -4249,13 +4274,13 @@ def read_flatpak_repository(url):
         key = base64.b64decode(section['GPGKey'], validate=True)
 
         if not key or len(key) > 128 * 1024 or not public_https(section['Url'], resolve=True):
-            raise AppCenterError('The repository must use public HTTPS and supply a signing key.')
+            raise AppStoreError('The repository must use public HTTPS and supply a signing key.')
 
         return data, hashlib.sha256(key).hexdigest()
-    except AppCenterError:
+    except AppStoreError:
         raise
     except Exception as error:
-        raise AppCenterError('Could not read the signed Flatpak repository file: ' + display_source(error)) from None
+        raise AppStoreError('Could not read the signed Flatpak repository file: ' + display_source(error)) from None
 
 
 def source_fingerprint(value):
@@ -4269,14 +4294,14 @@ def plan_source(target, action):
 
     if source == 'deb':
         if action not in ('enable', 'disable'):
-            raise AppCenterError('Debian repositories can be enabled or disabled here.')
+            raise AppStoreError('Debian repositories can be enabled or disabled here.')
 
         record = next((r for r in debian_sources() if r['id'] == ident), None)
         if record is None:
-            raise AppCenterError('This Debian repository no longer exists. Reload Software Sources.')
+            raise AppStoreError('This Debian repository no longer exists. Reload Software Sources.')
 
         if ident.partition(':')[0] in debian_release_system().status().get('managed_files', []):
-            raise AppCenterError('This entry is controlled by the Debian release selection. Use that dropdown or restore the original configuration first.')
+            raise AppStoreError('This entry is controlled by the Debian release selection. Use that dropdown or restore the original configuration first.')
 
         result.update(before=record, title=('Enable ' if action == 'enable' else 'Disable ') + display_source(record['name']),
                       note='This changes the configured Debian repository for all users. Installed packages are kept. Refresh the catalog afterwards.')
@@ -4286,7 +4311,7 @@ def plan_source(target, action):
 
         if action == 'add':
             if record:
-                raise AppCenterError('A Flatpak source with that name already exists in this scope.')
+                raise AppStoreError('A Flatpak source with that name already exists in this scope.')
 
             data, key = read_flatpak_repository(target.get('repository_url'))
             F, GLib, _ = flatpak_api(scope)
@@ -4301,26 +4326,26 @@ def plan_source(target, action):
 
         elif action in ('enable', 'disable', 'remove'):
             if record is None:
-                raise AppCenterError('This Flatpak source no longer exists. Reload Software Sources.')
+                raise AppStoreError('This Flatpak source no longer exists. Reload Software Sources.')
             if action == 'remove' and record['installed_count']:
-                raise AppCenterError('This source provides installed applications or runtimes. Remove those installations before removing the source, or disable it instead.')
+                raise AppStoreError('This source provides installed applications or runtimes. Remove those installations before removing the source, or disable it instead.')
 
             result.update(before=record, title=action.title() + ' ' + display_source(record['name']),
                           note='Flatpak · ' + scope + '\nRepository: ' + display_source(record['url']) +
                           '\nInstalled applications and their data are kept. A disabled source cannot provide new applications or updates until enabled again.')
         else:
-            raise AppCenterError('Unsupported Flatpak source operation.')
+            raise AppStoreError('Unsupported Flatpak source operation.')
     elif ident == 'snap' and action == 'start':
         provider = next(p for p in software_sources()['providers'] if p['id'] == 'snap')
         if not provider['installed'] or provider['available']:
-            raise AppCenterError('Snap support must be installed and require initialization before setup can be retried.')
+            raise AppStoreError('Snap support must be installed and require initialization before setup can be retried.')
 
         result.update(before=provider, title='Start Snap support', note='Start Snap services and verify initialization. The system will request administrator authorization if required.')
     else:
-        raise AppCenterError('Unsupported software source operation.')
+        raise AppStoreError('Unsupported software source operation.')
 
     if action in ('enable', 'disable') and bool(result['before']['enabled']) == (action == 'enable'):
-        raise AppCenterError('The source is already in the requested state. Reload Software Sources.')
+        raise AppStoreError('The source is already in the requested state. Reload Software Sources.')
 
     result['fingerprint'] = source_fingerprint(result)
     return result
@@ -4356,12 +4381,12 @@ def initialize_snap_support():
             progress("Snap services initialized", 100)
             return info
 
-        except AppCenterError:
+        except AppStoreError:
             pass
 
         time.sleep(1)
 
-    raise AppCenterError(
+    raise AppStoreError(
         "Snap support is installed, but initialization could not "
         "be confirmed. Reload Software Sources and try again."
     )
@@ -4369,12 +4394,12 @@ def initialize_snap_support():
 
 def apply_source(approved):
     if not isinstance(approved, dict):
-        raise AppCenterError('Invalid source review.')
+        raise AppStoreError('Invalid source review.')
 
     with mutation_lock():
         current = plan_source(approved.get('target'), approved.get('action'))
         if current['fingerprint'] != approved.get('fingerprint'):
-            raise AppCenterError('The software source changed. Review this operation again.')
+            raise AppStoreError('The software source changed. Review this operation again.')
 
         invalidate_update_check()
         target, action = current['target'], current['action']
@@ -4384,7 +4409,7 @@ def apply_source(approved):
             record = next((r for r in debian_sources() if r['id'] == target['id']), None)
 
             if record is None or record['enabled'] != (action == 'enable'):
-                raise AppCenterError('The package service did not apply the repository change. Reload Software Sources.')
+                raise AppStoreError('The package service did not apply the repository change. Reload Software Sources.')
         elif target['source'] == 'flatpak':
             F, GLib, installation = flatpak_api(target['scope'])
 
@@ -4404,7 +4429,7 @@ def apply_source(approved):
             if (action == 'remove' and record is not None or action != 'remove' and record is None or
                     action in ('enable', 'disable') and record['enabled'] != (action == 'enable') or
                     action == 'add' and (not record['verified'] or record['url'] != remote.get_url())):
-                raise AppCenterError('Flatpak did not apply the source change. Reload Software Sources.')
+                raise AppStoreError('Flatpak did not apply the source change. Reload Software Sources.')
         else:
             initialize_snap_support()
 
@@ -4488,14 +4513,14 @@ def dispatch(request):
         PackageKit().transaction("RefreshCache", "(b)", (True,))
         return {"message": "Debian package metadata refreshed."}
 
-    raise AppCenterError("Unknown store operation.")
+    raise AppStoreError("Unknown store operation.")
 
 
 def main():
     if sys.argv[1:] == ['--check-updates']:
         try:
             check_for_updates(scheduled=True)
-        except (AppCenterError, OSError) as error:
+        except (AppStoreError, OSError) as error:
             print(f'Could not run the scheduled update check: {error}', file=sys.stderr)
             return 1
         return 0

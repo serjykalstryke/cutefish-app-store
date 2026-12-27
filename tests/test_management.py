@@ -9,7 +9,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_center_backend.py')
+spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_store_backend.py')
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 
 def deb(name='demo',**fields):return dict(dict(source='deb',id=name,name=name,scope='system',architecture='amd64',version='1',installed=True,protected=False,summary='Package',icon='application-x-deb'),**fields)
@@ -50,14 +50,14 @@ class ManagementTests(unittest.TestCase):
   with patch.object(b,'flatpak_installed',side_effect=AssertionError('runtime considered launchable')):self.assertIsNone(b.launch_spec(f))
  def test_shared_runtime_remove_is_refused(self):
   f=dict(source='flatpak',id='org.example.Platform',scope='system',arch='x86_64',branch='stable',remote='flathub',ref_kind='runtime')
-  with self.assertRaisesRegex(b.AppCenterError,'removal'):b.plan(f,'remove')
+  with self.assertRaisesRegex(b.AppStoreError,'removal'):b.plan(f,'remove')
  def test_snap_system_component_removal_is_refused(self):
   with patch.object(b,'snap_api',return_value=dict(result=dict(type='base',confinement='strict'))):
-   with self.assertRaisesRegex(b.AppCenterError,'protected Snap'):b.plan(dict(source='snap',id='core24'),'remove')
+   with self.assertRaisesRegex(b.AppStoreError,'protected Snap'):b.plan(dict(source='snap',id='core24'),'remove')
  def test_provider_failure_keeps_installed_inventory_available(self):
   item=dict(deb(),install_key='demo',is_application=True)
   def provider(source,*args):
-   if source=='snap':raise b.AppCenterError('offline')
+   if source=='snap':raise b.AppStoreError('offline')
    return [item] if source=='deb' else []
   with patch.object(b,'management_sources',return_value=['deb','snap']),patch.object(b,'management_provider',side_effect=provider):result=b.management_inventory()
   self.assertEqual(result['items'],[item]);self.assertFalse(result['complete']);self.assertIn('snap: offline',result['warnings'])
@@ -76,7 +76,7 @@ class ManagementTests(unittest.TestCase):
   with patch.object(b,'PackageKit',return_value=pk),patch.object(b,'dpkg_installed',return_value=[item]):self.assertIsNotNone(b.debian_update_group([item]))
   pk.transaction.return_value=([dict(info='removing',id='libc6;1;amd64;installed')],[])
   with patch.object(b,'PackageKit',return_value=pk),patch.object(b,'dpkg_installed',return_value=[item]):
-   with self.assertRaisesRegex(b.AppCenterError,'protected'):b.debian_update_group([item])
+   with self.assertRaisesRegex(b.AppStoreError,'protected'):b.debian_update_group([item])
  def test_held_packages_are_not_submitted_to_update_transaction(self):
   pk=Mock();pk.transaction.return_value=([dict(info='updating',id='demo;2;amd64;repo')],[])
   items=[dict(deb('held'),package_id='held;2;amd64;repo',update_blocked=True),dict(deb(),package_id='demo;2;amd64;repo')]
@@ -103,12 +103,12 @@ class ManagementTests(unittest.TestCase):
   pk=Mock();pk.transaction.return_value=([],[])
   target=dict(deb(),package_id='demo;2;amd64;repo')
   with patch.object(b,'PackageKit',return_value=pk):
-   with self.assertRaisesRegex(b.AppCenterError,'prepared no changes'):b.debian_update_group([target])
+   with self.assertRaisesRegex(b.AppStoreError,'prepared no changes'):b.debian_update_group([target])
   with patch.object(b,'pk_args',return_value=(pk,'UpdatePackages','(tas)',(6,[target['package_id']]))):
-   with self.assertRaisesRegex(b.AppCenterError,'prepared no changes'):b.plan(target,'update')
+   with self.assertRaisesRegex(b.AppStoreError,'prepared no changes'):b.plan(target,'update')
  def test_incomplete_source_check_blocks_update_all_before_modification(self):
   with patch.object(b,'management_inventory',return_value=dict(complete=False,warnings=['snap: offline'])),patch.object(b,'debian_update_group') as update:
-   with self.assertRaisesRegex(b.AppCenterError,'No updates have been applied'):b.prepare_all_updates()
+   with self.assertRaisesRegex(b.AppStoreError,'No updates have been applied'):b.prepare_all_updates()
   update.assert_not_called()
  def test_update_all_includes_system_packages_runtimes_and_snap_bases(self):
   items=[dict(deb('libc6'),package_id='libc6;2;amd64;repo'),dict(source='flatpak',id='org.example.Platform',scope='system',ref_kind='runtime',arch='x86_64',branch='stable',remote='flathub',update_commit='a'*64),dict(source='snap',id='core24',name='core24',revision='2',installed_revision='1')]
@@ -139,7 +139,7 @@ class ManagementTests(unittest.TestCase):
  def test_stale_plan_is_rejected_before_any_modification(self):
   approved=plan([group()]);current=plan([group(targets=['other;3;amd64;repo'])])
   with patch.object(b,'prepare_all_updates',return_value=current),patch.object(b,'PackageKit') as pk:
-   with self.assertRaisesRegex(b.AppCenterError,'nothing has been applied'):b.apply_all_updates(approved)
+   with self.assertRaisesRegex(b.AppStoreError,'nothing has been applied'):b.apply_all_updates(approved)
   pk.assert_not_called()
  def test_debian_apply_preserves_exact_architectures_and_restart_result(self):
   g=group(targets=['demo;2;arm64;repo'],changes=[dict(info='updating',id='demo;2;arm64;repo')]);approved=plan([g])
@@ -156,7 +156,7 @@ class ManagementTests(unittest.TestCase):
   single=dict(target=dict(deb(),package_id=g['targets'][0]),action='update',fingerprint='a'*64)
   pk.transaction.side_effect=None;pk.transaction.return_value=([],[])
   with patch.object(b,'plan',return_value=single),patch.object(b,'pk_args',return_value=(pk,'UpdatePackages','(tas)',(2,g['targets']))),patch.object(b,'dpkg_installed',return_value=[deb()]):
-   with self.assertRaisesRegex(b.AppCenterError,'did not install the reviewed versions'):b.apply(single)
+   with self.assertRaisesRegex(b.AppStoreError,'did not install the reviewed versions'):b.apply(single)
  def test_debian_failure_keeps_restart_requirement_from_partial_changes(self):
   g=group();approved=plan([g]);pk=Mock()
   pk.transaction.side_effect=[(g['changes'],[]),b.PackageKitFailure('An update failed',['system'])]
@@ -166,7 +166,7 @@ class ManagementTests(unittest.TestCase):
  def test_partial_failure_stops_later_sources_and_reports_completed_changes(self):
   groups=[group(),group('flatpak',targets=[]),group('snap',targets=[dict(name='demo',revision='2')])];approved=plan(groups)
   pk=Mock();pk.transaction.side_effect=[(groups[0]['changes'],[]),([],[])]
-  with patch.object(b,'prepare_all_updates',return_value=approved),patch.object(b,'PackageKit',return_value=pk),patch.object(b,'dpkg_installed',return_value=[deb(version='2')]),patch.object(b,'flatpak_update_group',side_effect=b.AppCenterError('authorization denied')),patch.object(b,'snap_api') as snap:
+  with patch.object(b,'prepare_all_updates',return_value=approved),patch.object(b,'PackageKit',return_value=pk),patch.object(b,'dpkg_installed',return_value=[deb(version='2')]),patch.object(b,'flatpak_update_group',side_effect=b.AppStoreError('authorization denied')),patch.object(b,'snap_api') as snap:
    result=b.apply_all_updates(approved)
   self.assertEqual(result['completed'],['deb']);self.assertEqual(result['pending'],['snap']);self.assertIn('authorization denied',result['message']);snap.assert_not_called()
  def test_changed_debian_dependencies_block_real_transaction(self):
@@ -199,7 +199,7 @@ class UpdateHistoryTests(unittest.TestCase):
   pk.transaction.return_value = ([], ['system'])
   args = (pk, 'UpdatePackages', '(tas)', (2, ['example;2;amd64;repo']))
   with patch.object(b, 'plan', return_value=approved), patch.object(b, 'pk_args', return_value=args), patch.object(b, 'verify_debian_updates'), patch.object(b, 'invalidate_update_check') as invalidate:
-   with self.assertRaisesRegex(b.AppCenterError, 'plan changed'):
+   with self.assertRaisesRegex(b.AppStoreError, 'plan changed'):
     b.apply(dict(approved, fingerprint='b'*64))
    self.assertEqual(b.dispatch({'op':'update_history'})['entries'], [])
    invalidate.assert_not_called()
@@ -219,7 +219,7 @@ class UpdateHistoryTests(unittest.TestCase):
   approved = plan(groups)
   pk = Mock()
   pk.transaction.side_effect = [(groups[0]['changes'], []), ([], ['session'])]
-  with patch.object(b, 'prepare_all_updates', return_value=approved), patch.object(b, 'PackageKit', return_value=pk), patch.object(b, 'verify_debian_updates'), patch.object(b, 'flatpak_update_group', side_effect=b.AppCenterError('authorization denied')), patch.object(b, 'invalidate_update_check') as invalidate:
+  with patch.object(b, 'prepare_all_updates', return_value=approved), patch.object(b, 'PackageKit', return_value=pk), patch.object(b, 'verify_debian_updates'), patch.object(b, 'flatpak_update_group', side_effect=b.AppStoreError('authorization denied')), patch.object(b, 'invalidate_update_check') as invalidate:
    result = b.apply_all_updates(approved)
   entry, = b.update_history()['entries']
   self.assertEqual(entry['status'], 'partial')
@@ -309,7 +309,7 @@ class FlatpakReviewTests(unittest.TestCase):
   ref='app/org.example.App/x86_64/stable';tx=FakeTransaction([FakeOperation(ref,commit='b'*64)])
   approved=dict(changes=[dict(info='update',id=ref,remote='flathub',commit='a'*64)])
   with patch.object(b,'flatpak_api',return_value=self.api(tx)):
-   with self.assertRaisesRegex(b.AppCenterError,'dependencies changed'):b.flatpak_update_group('user',[dict(ref=ref,commit='a'*64)],approved)
+   with self.assertRaisesRegex(b.AppStoreError,'dependencies changed'):b.flatpak_update_group('user',[dict(ref=ref,commit='a'*64)],approved)
   self.assertFalse(tx.executed)
  def test_matching_flatpak_plan_is_checked_before_and_after_auth(self):
   ref='app/org.example.App/x86_64/stable';tx=FakeTransaction([FakeOperation(ref)])

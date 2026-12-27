@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -23,8 +23,8 @@ int main(int argc,char** argv){
     isolatePreferences("native_sources");
     auto folder=std::filesystem::absolute("work/sources-fixture");std::filesystem::create_directories(folder);
     for(auto file:{"source-state.json","source-plan.json","source-apply.json","software-plan.json"})std::filesystem::remove(folder/file);
-    auto backend=(std::filesystem::path(__FILE__).parent_path()/"sources_fixture.py").string();setenv("CUTEFISH_APP_CENTER_BACKEND",backend.c_str(),1);setenv("APP_CENTER_SOURCES_FIXTURE_DIR",folder.c_str(),1);
-    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppCenter store(app,false);store.show();auto& w=store.window();
+    auto backend=(std::filesystem::path(__FILE__).parent_path()/"sources_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SOURCES_FIXTURE_DIR",folder.c_str(),1);
+    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& w=store.window();
     base::Timer poll(&app.loop());int stage=0,ticks=0;
     auto dialog=[&](const std::string& button)->ui::Window*{for(auto* win:app.windows())if(win!=&w && text(win->contentView(),button))return win;return nullptr;};
     poll.onTimeout=[&]{

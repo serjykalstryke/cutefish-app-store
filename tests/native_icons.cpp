@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -18,10 +18,10 @@ int main(int argc,char** argv){
     const std::string mode=argc>1?argv[1]:"";const bool live=mode=="--snap" || mode=="--appimage";
     auto fixture=std::filesystem::absolute("work/icons-fixture");std::filesystem::create_directories(fixture);std::filesystem::create_directories("outputs");
     if(!live){
-        auto provider=(std::filesystem::path(__FILE__).parent_path()/"icons_fixture.py").string();setenv("CUTEFISH_APP_CENTER_BACKEND",provider.c_str(),1);
-        setenv("APP_CENTER_ICONS_FIXTURE_DIR",fixture.c_str(),1);std::filesystem::remove(fixture/"requests.jsonl");
+        auto provider=(std::filesystem::path(__FILE__).parent_path()/"icons_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",provider.c_str(),1);
+        setenv("APP_STORE_ICONS_FIXTURE_DIR",fixture.c_str(),1);std::filesystem::remove(fixture/"requests.jsonl");
     }
-    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppCenter center(app,false);center.show();auto& window=center.window();window.grab();
+    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& window=store.window();window.grab();
     auto search=[&](const std::string& query){auto* field=findView<ui::SearchField>(window.contentView(),[](auto*){return true;});assert(field);field->setText(query);field->onAccepted();};
     if(live){auto* source=findView<ui::ComboBox>(window.contentView(),[](auto* c){return c->items().size()==5;});assert(source);source->setCurrentIndex(mode=="--snap"?3:4);}
     search(live?(mode=="--snap"?"firefox":"obsidian"):"old");
@@ -31,7 +31,7 @@ int main(int argc,char** argv){
         window.grab();auto* root=window.contentView();
         if(live){
             auto* row=findView<AppRow>(root,[](auto* r){return loaded(r);});
-            if(row && ticks>=80 && !text(root,"Loading app details…")){assert(window.grab().savePng(mode=="--snap"?"outputs/app-center-snap-icons.png":"outputs/app-center-appimage-icons.png"));std::cout<<"Live "<<mode<<" catalog list icon rendered.\n";app.quit();}return;
+            if(row && ticks>=80 && !text(root,"Loading app details…")){assert(window.grab().savePng(mode=="--snap"?"outputs/app-store-snap-icons.png":"outputs/app-store-appimage-icons.png"));std::cout<<"Live "<<mode<<" catalog list icon rendered.\n";app.quit();}return;
         }
         if(stage==0 && std::filesystem::exists(fixture/"requests.jsonl") && text(root,"old App 0")){
             // Navigate while the icon subprocess is deliberately stalled.

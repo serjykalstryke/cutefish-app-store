@@ -8,7 +8,7 @@ import sys
 from gi.repository import Gio, GLib
 
 
-APP_ID = 'org.cutefish.AppCenter'
+APP_ID = 'org.cutefish.AppStore'
 WATCHER = 'org.kde.StatusNotifierWatcher'
 ITEM_NAME = APP_ID + '.UpdateIndicator'
 ITEM_PATH = '/StatusNotifierItem'
@@ -85,9 +85,14 @@ def count_pixmaps(count):
     return pixmaps
 
 
-def xdg_path(variable, fallback):
+def xdg_record(variable, fallback, name):
     path = Path(os.environ.get(variable, ''))
-    return (path if path.is_absolute() else Path.home() / fallback) / 'cutefish-app-center'
+    home = path if path.is_absolute() else Path.home() / fallback
+    current = home / 'cutefish-app-store' / name
+    previous = home / 'cutefish-app-center' / name
+    if not current.exists() and previous.exists():
+        return previous
+    return current
 
 
 def read_record(path):
@@ -114,7 +119,7 @@ def update_count(interval, report):
 
 
 def log(message):
-    print(f'Cutefish App Center: {message}', file=sys.stderr, flush=True)
+    print(f'App Store: {message}', file=sys.stderr, flush=True)
 
 
 def open_updates():
@@ -122,7 +127,7 @@ def open_updates():
     if desktop and 'Updates' in desktop.list_actions():
         desktop.launch_action('Updates', None)
     else:
-        Gio.Subprocess.new(['cutefish-app-center', '--updates'], Gio.SubprocessFlags.NONE)
+        Gio.Subprocess.new(['cutefish-app-store', '--updates'], Gio.SubprocessFlags.NONE)
 
 
 def call_bus(connection, method, args, signature):
@@ -194,7 +199,7 @@ class UpdateIndicator:
             return GLib.Variant('a(iiay)', count_pixmaps(self.count))
         noun = 'update' if self.count == 1 else 'updates'
         title = f'{self.count} {noun} available'
-        detail = 'Open Cutefish App Center to review updates.'
+        detail = 'Open App Store to review updates.'
         if not self.complete:
             title = 'At least ' + title
             detail = 'Some software sources could not be checked.'
@@ -266,7 +271,7 @@ class UpdateMonitor:
     def check(self):
         if self.worker is not None or self.interval not in ('daily', 'weekly'):
             return
-        backend = Path(__file__).with_name('app_center_backend.py')
+        backend = Path(__file__).with_name('app_store_backend.py')
         try:
             self.worker = Gio.Subprocess.new(
                 ['/usr/bin/python3', str(backend), '--check-updates'], Gio.SubprocessFlags.STDOUT_SILENCE,
@@ -303,9 +308,9 @@ def main():
         if not acquire_name(connection, APP_ID + '.UpdateMonitor'):
             return 0
         indicator = UpdateIndicator(connection)
-        preferences = Path(os.environ.get('CUTEFISH_APP_CENTER_PREFERENCES')
-                           or xdg_path('XDG_CONFIG_HOME', '.config') / 'preferences.json')
-        report = xdg_path('XDG_DATA_HOME', '.local/share') / 'update-check.json'
+        preferences = Path(os.environ.get('CUTEFISH_APP_STORE_PREFERENCES')
+                           or xdg_record('XDG_CONFIG_HOME', '.config', 'preferences.json'))
+        report = xdg_record('XDG_DATA_HOME', '.local/share', 'update-check.json')
         UpdateMonitor(indicator, preferences, report)
         try:
             GLib.MainLoop().run()

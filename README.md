@@ -1,4 +1,4 @@
-<h1 align="center"><img src="data/org.cutefish.AppCenter.svg" width="88" alt=""><br>Cutefish App Center</h1>
+<h1 align="center"><img src="data/org.cutefish.AppStore.svg" width="88" alt=""><br>App Store</h1>
 
 <p align="center">
   Find, install, and update apps on Cutefish OS.<br>
@@ -16,7 +16,9 @@
 
 ## Install
 
-App Center [0.8.0][release] runs on Debian 13 with the Cutefish desktop.
+App Store runs on Debian 13 with the Cutefish desktop. The latest published
+build, [0.8.0][release], still uses the name **Cutefish App Center**.
+For the renamed build, follow the [build instructions](docs/DEVELOPMENT.md).
 Make sure the [Cutefish APT repository][apt] is enabled so APT can install
 the native toolkit. Run `dpkg --print-architecture` to pick your download.
 
@@ -38,11 +40,12 @@ sudo apt update
 ```
 
 The second `apt update` fetches the Debian app catalog and icons. Open
-**Cutefish App Center** from the launcher or run `cutefish-app-center`.
+**Cutefish App Center** or run `cutefish-app-center` for version 0.8.0.
+For builds from this branch, open **App Store** or run `cutefish-app-store`.
 
 ## Choose where an app comes from
 
-When several catalogs offer **Krita**, App Center groups the choices under one
+When several catalogs offer **Krita**, App Store groups the choices under one
 search result. Open **Software source** to compare versions. Select the Flatpak
 from Flathub and click **Install** to review the access Krita requests.
 
@@ -52,7 +55,7 @@ from Flathub and click **Install** to review the access Krita requests.
 
 *Screenshots from App Center 0.7.0 on a Cutefish OS virtual machine (amd64) with live catalogs.*
 
-App Center can remember a different source for each app. Set the default
+App Store can remember a different source for each app. Set the default
 order in **Settings → Preferences**, or [add Flathub and enable Snap](docs/USAGE.md#enable-flatpak-or-snap)
 in **Settings → Software Sources**.
 
@@ -75,7 +78,7 @@ The native C++20 interface uses Cutefish Toolkit. A Python backend talks to
 the system’s package services. The [development guide](docs/DEVELOPMENT.md)
 covers dependencies, building a `.deb`, and running the tests.
 
-[Report an issue](https://github.com/serjykalstryke/cutefish-app-center/issues)
+[Report an issue](https://github.com/serjykalstryke/cutefish-app-store/issues)
 or read the [contribution guidelines](CONTRIBUTING.md) and
 [architecture overview](docs/ARCHITECTURE.md).
 
@@ -83,10 +86,10 @@ or read the [contribution guidelines](CONTRIBUTING.md) and
 
 An independent community project by David Stinnett · [BSD 3-Clause License](LICENSE)
 
-[release]: https://github.com/serjykalstryke/cutefish-app-center/releases/tag/v0.8.0
+[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.8.0
 [apt]: https://github.com/cutefishos/packaging#apt-repository
-[amd64]: https://github.com/serjykalstryke/cutefish-app-center/releases/download/v0.8.0/cutefish-app-center_0.8.0_amd64.deb
-[arm64]: https://github.com/serjykalstryke/cutefish-app-center/releases/download/v0.8.0/cutefish-app-center_0.8.0_arm64.deb
-[checksums]: https://github.com/serjykalstryke/cutefish-app-center/releases/download/v0.8.0/SHA256SUMS
+[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.8.0/cutefish-app-center_0.8.0_amd64.deb
+[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.8.0/cutefish-app-center_0.8.0_arm64.deb
+[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.8.0/SHA256SUMS
 [sources]: docs/screenshots/software-sources.png
 [review]: docs/screenshots/install-review.png

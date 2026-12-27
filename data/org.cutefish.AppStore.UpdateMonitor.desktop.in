@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=App Store Update Monitor
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/cutefish-app-store/update_indicator.py
+TryExec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/cutefish-app-store/update_indicator.py
+OnlyShowIn=Cutefish;
+Terminal=false

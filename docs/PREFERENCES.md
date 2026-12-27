@@ -26,10 +26,12 @@ can still be used during the current session without being stored for the next.
 
 ## Storage
 
-The private file is `$XDG_CONFIG_HOME/cutefish-app-center/preferences.json`, or
-`~/.config/cutefish-app-center/preferences.json` when XDG_CONFIG_HOME is unset or
+The private file is `$XDG_CONFIG_HOME/cutefish-app-store/preferences.json`, or
+`~/.config/cutefish-app-store/preferences.json` when XDG_CONFIG_HOME is unset or
 relative. Development/tests can override the full path with
-`CUTEFISH_APP_CENTER_PREFERENCES`. Native tests always isolate this path.
+`CUTEFISH_APP_STORE_PREFERENCES`. Native tests always isolate this path.
+On upgrade, App Store continues using an existing
+`cutefish-app-center/preferences.json` if the new path has no saved settings.
 
 ```json
 {
@@ -42,7 +44,7 @@ relative. Development/tests can override the full path with
 }
 ```
 
-This versioned format is internal to App Center. Application choice keys use the
+This versioned format is internal to App Store. Application choice keys use the
 grouped application identity; their values are exact variant keys already supplied
 by search. Flatpak scopes, refs and remotes remain distinct. Missing keys use
 defaults; unknown or duplicate format names are filtered and omitted supported

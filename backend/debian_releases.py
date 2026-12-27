@@ -20,8 +20,10 @@ class ReleaseError(Exception):
 RELEASES = {'system': 'Original system configuration', 'stable': 'Debian Stable',
             'testing': 'Debian Testing', 'unstable': 'Debian Unstable'}
 KEYRING = '/usr/share/keyrings/debian-archive-keyring.gpg'
-MANAGED = '/etc/apt/sources.list.d/cutefish-app-center-debian.sources'
-STATE = '/var/lib/cutefish-app-center/debian-sources.json'
+MANAGED = '/etc/apt/sources.list.d/cutefish-app-store-debian.sources'
+STATE = '/var/lib/cutefish-app-store/debian-sources.json'
+LEGACY_MANAGED = '/etc/apt/sources.list.d/cutefish-app-center-debian.sources'
+LEGACY_STATE = '/var/lib/cutefish-app-center/debian-sources.json'
 
 
 def digest(data):
@@ -49,6 +51,15 @@ class System:
         self.root = Path(root)
         self.expected_uid = 0 if self.root == Path('/') else os.getuid()
 
+        # A live journal, its backups and the generated APT file form one
+        # transaction. Keep them together until the user restores the originals.
+        if self.path(LEGACY_STATE).exists() and not self.path(STATE).exists():
+            self.state_file = LEGACY_STATE
+            self.managed_file = LEGACY_MANAGED
+        else:
+            self.state_file = STATE
+            self.managed_file = MANAGED
+
     def path(self, value):
         return self.root / value.lstrip('/')
 
@@ -61,7 +72,7 @@ class System:
         return path.read_bytes()
 
     def state(self):
-        path = self.path(STATE)
+        path = self.path(self.state_file)
         if not path.exists():
             return None
 
@@ -179,7 +190,7 @@ class System:
                 fields['architectures' if key == 'arch' else 'signed-by'] = value.replace(',', ' ') if key=='arch' else value
 
             self.validate_options(fields);entries.append(fields)
-            lines[index] = '# Disabled by Cutefish App Center: ' + line
+            lines[index] = '# Disabled by App Store: ' + line
         return ''.join(lines).encode(),entries
 
     def source_files(self):
@@ -208,7 +219,7 @@ class System:
 
             return result
 
-        body = '# Managed by Cutefish App Center. Restore the original configuration in Software Sources.\n'
+        body = '# Managed by App Store. Restore the original configuration in Software Sources.\n'
         suites = release + (' stable-updates' if release == 'stable' else '')
 
         if release == 'stable' and config.get('backports'):
@@ -237,7 +248,7 @@ class System:
         self.read(keyring,8*1024*1024)
 
         state = self.state()
-        managed=self.path(MANAGED)
+        managed=self.path(self.managed_file)
         edits={}
         originals=[]
         entries=[]
@@ -254,10 +265,10 @@ class System:
                 if stat.S_IMODE(path.stat().st_mode) != entry['mode']:
                     raise ReleaseError('A managed source file changed permissions: '+entry['path'])
                 if digest(current) not in permitted:
-                    raise ReleaseError('A managed source file changed outside App Center: ' + entry['path'])
+                    raise ReleaseError('A managed source file changed outside App Store: ' + entry['path'])
 
                 if release == 'system':
-                    backup = self.path('/var/lib/cutefish-app-center/source-backups') / entry['original']
+                    backup = self.path(self.state_file).parent / 'source-backups' / entry['original']
                     # Non-root review uses the hash in the protected state file.
                     data = self.read(backup) if os.access(backup,os.R_OK) else None
                     if data is not None and digest(data) != entry['original']:
@@ -267,7 +278,7 @@ class System:
 
             current = self.read(managed) if managed.exists() else None
             if state['status'] == 'ready' and (current is None or digest(current) != state['generated']):
-                raise ReleaseError('The managed Debian source file changed outside App Center.')
+                raise ReleaseError('The managed Debian source file changed outside App Store.')
             if current is not None and digest(current) not in set(state.get('allowed_generated',[state['generated']])):
                 raise ReleaseError('The managed Debian source file needs administrator repair.')
 
@@ -277,17 +288,17 @@ class System:
 
                 _, found = self.disable_file(path,self.read(path))
                 if found:
-                    raise ReleaseError('Additional Debian sources were enabled outside App Center. Reconcile them before switching releases.')
+                    raise ReleaseError('Additional Debian sources were enabled outside App Store. Reconcile them before switching releases.')
 
             data = None if release == 'system' else self.generated(state['config'],release)
-            edits[MANAGED] = (current, data, 0o644, digest(data) if data is not None else '')
+            edits[self.managed_file] = (current, data, 0o644, digest(data) if data is not None else '')
             config = state['config']
             originals = state['originals']
         else:
             if release == 'system':
                 raise ReleaseError('The original system configuration is already in use.')
             if managed.exists():
-                raise ReleaseError('The App Center source filename is already used by an unmanaged file.')
+                raise ReleaseError('The App Store source filename is already used by an unmanaged file.')
 
             for path in self.source_files():
                 raw = self.read(path)
@@ -316,18 +327,18 @@ class System:
                           original_archives=[{k:e[k] for k in ('types','uris','suites','components')} for e in entries])
 
             data = self.generated(config,release)
-            edits[MANAGED] = (None, data, 0o644, digest(data))
+            edits[self.managed_file] = (None, data, 0o644, digest(data))
 
         changes = [dict(path=name, before=digest(old) if old is not None else '', after=after, mode=mode) for name,(old,new,mode,after) in sorted(edits.items())]
 
         if state and state['status'] == 'ready' and release == state['release']:
             raise ReleaseError('These Debian sources are already selected.')
 
-        state_path = self.path(STATE)
+        state_path = self.path(self.state_file)
         state_bytes = self.read(state_path,1024*1024) if state_path.exists() else None
 
         plan = dict(release=release, title='Use ' + RELEASES[release], changes=changes,
-                    current=state['release'] if state else 'system', configuration=((edits[MANAGED][1] or b'').decode() if release != 'system' else
+                    current=state['release'] if state else 'system', configuration=((edits[self.managed_file][1] or b'').decode() if release != 'system' else
                     '\n\n'.join('\n'.join(k.title() + ': ' + e[k] for k in ('types','uris','suites', 'components')) for e in config.get('original_archives', []))),
                     state_hash=digest(state_bytes) if state_bytes else '')
 
@@ -346,7 +357,7 @@ class System:
                         + ('Restore the original source files.' if release == 'system' else 'Official Debian archives use the Debian archive signing keyring.'))
 
         return plan, edits, dict(version=1, status='ready', release=release,originals=originals, config=config,
-                               generated=edits[MANAGED][3])
+                               generated=edits[self.managed_file][3])
 
     def status(self):
         state = None
@@ -357,10 +368,10 @@ class System:
 
             return dict(available=True,current=state['release'] if state else 'system',managed=bool(state),
                         recovery=bool(state and state['status']=='applying'),
-                        managed_files=[e['path'] for e in state['originals']] + [MANAGED] if state else [])
+                        managed_files=[e['path'] for e in state['originals']] + [self.managed_file] if state else [])
         except (OSError, UnicodeError, ReleaseError) as error:
             return dict(available=False, error=str(error), managed=bool(state),
-                        managed_files=[e['path'] for e in state['originals']] + [MANAGED] if state else [])
+                        managed_files=[e['path'] for e in state['originals']] + [self.managed_file] if state else [])
 
     def plan(self, release):
         return self.build(release)[0]
@@ -371,7 +382,7 @@ class System:
         if plan['fingerprint'] != approved.get('fingerprint'):
             raise ReleaseError('Debian source configuration changed. Review the switch again.')
 
-        state_path = self.path(STATE)
+        state_path = self.path(self.state_file)
         folder = state_path.parent
         folder.mkdir(mode=0o755, parents=True, exist_ok=True)
         info = folder.lstat()
@@ -392,7 +403,7 @@ class System:
             os.close(parent_fd)
 
         old_state = self.read(state_path,1024*1024) if state_path.exists() else None
-        old_managed = edits[MANAGED][0]
+        old_managed = edits[self.managed_file][0]
 
         # Durable backups and journal precede all edits. An interrupted operation
         # permits an explicit restore of these originals, never an unknown file.
@@ -419,7 +430,7 @@ class System:
 
                 completed.append(name)
                 if new is None:
-                    if name != MANAGED:
+                    if name != self.managed_file:
                         new = self.read(backup_dir/after)
                         if digest(new) != after:
                             raise ReleaseError('Source backup integrity check failed.')

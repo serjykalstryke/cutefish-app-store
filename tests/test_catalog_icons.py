@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-spec = importlib.util.spec_from_file_location('backend', Path(__file__).parents[1] / 'backend/app_center_backend.py')
+spec = importlib.util.spec_from_file_location('backend', Path(__file__).parents[1] / 'backend/app_store_backend.py')
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBZkAAAAASUVORK5CYII=')
@@ -51,8 +51,8 @@ class CatalogIconTests(unittest.TestCase):
             self.assertEqual(b.load_catalog_icon('a'*64), '')
             self.assertEqual(b.load_catalog_icon('../../etc/passwd'), '')
             fetch.assert_not_called()
-        with self.assertRaises(b.AppCenterError):b.list_icons(dict(keys=['https://example.org/icon.png']))
-        with self.assertRaises(b.AppCenterError):b.list_icons(dict(keys=['a'*64]*17))
+        with self.assertRaises(b.AppStoreError):b.list_icons(dict(keys=['https://example.org/icon.png']))
+        with self.assertRaises(b.AppStoreError):b.list_icons(dict(keys=['a'*64]*17))
 
     def test_corrupt_locator_is_not_used_under_a_different_key(self):
         item = self.register();p = b.cache_home() / 'icon-sources' / (item['icon_key'] + '.json')
@@ -123,7 +123,7 @@ class CatalogIconTests(unittest.TestCase):
     def test_details_rebuild_icon_key_from_provider_instead_of_caller(self):
         forged = self.register()['icon_key']
         info = dict(name='demo', title='Demo', media=[])
-        with patch.object(b, 'snap_api', side_effect=[b.AppCenterError('not installed'),dict(result=[info])]), patch.object(b, 'launch_spec', return_value=None), patch.object(b, 'load_catalog_icon', return_value='') as load:
+        with patch.object(b, 'snap_api', side_effect=[b.AppStoreError('not installed'),dict(result=[info])]), patch.object(b, 'launch_spec', return_value=None), patch.object(b, 'load_catalog_icon', return_value='') as load:
             b.app_details(dict(source='snap', id='demo', icon_key=forged))
         load.assert_called_once_with('')
 

@@ -43,39 +43,39 @@ if args.check_only:raise SystemExit(0)
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
- args.output = Path('cutefish-app-center_0.8.0_' + arch + '.deb')
+ args.output = Path('cutefish-app-store_0.8.0_' + arch + '.deb')
 
-with tempfile.TemporaryDirectory(prefix='cutefish-app-center-package-') as temp:
+with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  root=Path(temp)
  def copy(src,dest,executable=False):
   dst=root/dest;dst.parent.mkdir(parents=True,exist_ok=True)
   shutil.copyfile(src,dst);dst.chmod(0o755 if executable else 0o644)
- copy(args.binary,'usr/bin/cutefish-app-center',True)
- copy(source/'backend/app_center_backend.py','usr/libexec/cutefish-app-center/app_center_backend.py',True)
- copy(source/'backend/debian_sources_helper.py','usr/libexec/cutefish-app-center/debian_sources_helper.py',True)
- copy(source/'backend/update_indicator.py','usr/libexec/cutefish-app-center/update_indicator.py',True)
- copy(source/'backend/debian_releases.py','usr/libexec/cutefish-app-center/debian_releases.py')
- copy(source/'data/org.cutefish.AppCenter.policy','usr/share/polkit-1/actions/org.cutefish.AppCenter.policy')
- copy(source/'data/org.cutefish.AppCenter.desktop','usr/share/applications/org.cutefish.AppCenter.desktop')
- copy(source/'data/org.cutefish.AppCenter.svg','usr/share/icons/hicolor/scalable/apps/org.cutefish.AppCenter.svg')
- copy(source/'data/org.cutefish.AppCenter.metainfo.xml','usr/share/metainfo/org.cutefish.AppCenter.metainfo.xml')
- copy(source/'data/branding.json','usr/share/cutefish-app-center/branding.json')
- copy(source/'LICENSE','usr/share/doc/cutefish-app-center/copyright')
- copy(source/'README.md','usr/share/doc/cutefish-app-center/README.md')
- autostart=root/'etc/xdg/autostart/org.cutefish.AppCenter.UpdateMonitor.desktop'
+ copy(args.binary,'usr/bin/cutefish-app-store',True)
+ copy(source/'backend/app_store_backend.py','usr/libexec/cutefish-app-store/app_store_backend.py',True)
+ copy(source/'backend/debian_sources_helper.py','usr/libexec/cutefish-app-store/debian_sources_helper.py',True)
+ copy(source/'backend/update_indicator.py','usr/libexec/cutefish-app-store/update_indicator.py',True)
+ copy(source/'backend/debian_releases.py','usr/libexec/cutefish-app-store/debian_releases.py')
+ copy(source/'data/org.cutefish.AppStore.policy','usr/share/polkit-1/actions/org.cutefish.AppStore.policy')
+ copy(source/'data/org.cutefish.AppStore.desktop','usr/share/applications/org.cutefish.AppStore.desktop')
+ copy(source/'data/org.cutefish.AppStore.svg','usr/share/icons/hicolor/scalable/apps/org.cutefish.AppStore.svg')
+ copy(source/'data/org.cutefish.AppStore.metainfo.xml','usr/share/metainfo/org.cutefish.AppStore.metainfo.xml')
+ copy(source/'data/branding.json','usr/share/cutefish-app-store/branding.json')
+ copy(source/'LICENSE','usr/share/doc/cutefish-app-store/copyright')
+ copy(source/'README.md','usr/share/doc/cutefish-app-store/README.md')
+ autostart=root/'etc/xdg/autostart/org.cutefish.AppStore.UpdateMonitor.desktop'
  autostart.parent.mkdir(parents=True)
- template=source/'data/org.cutefish.AppCenter.UpdateMonitor.desktop.in'
+ template=source/'data/org.cutefish.AppStore.UpdateMonitor.desktop.in'
  autostart.write_text(template.read_text().replace('@CMAKE_INSTALL_FULL_LIBEXECDIR@','/usr/libexec'))
  autostart.chmod(0o644)
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  (root/'DEBIAN').mkdir()
- (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-center
+ (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
 Version: 0.8.0
 Architecture: {arch}
-Maintainer: Cutefish App Center contributors
-Provides: cutefish-store (= 0.8.0)
-Replaces: cutefish-store
-Conflicts: cutefish-store
+Maintainer: App Store contributors
+Provides: cutefish-app-center (= 0.8.0)
+Replaces: cutefish-app-center, cutefish-store
+Conflicts: cutefish-app-center, cutefish-store
 Section: admin
 Priority: optional
 Installed-Size: {size}
