@@ -63,7 +63,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.9.1"
+#define APP_STORE_VERSION "0.9.2"
 #endif
 
 static J branding()
