@@ -322,7 +322,16 @@ protected:
                 : ui::ColorId::TranslucentWindowBackgroundInactive)
             : ui::Theme::current().secondBackground;
 
-        p.fillRect(localRect(), tint);
+        const auto rect = localRect();
+        p.fillRect(rect, tint);
+
+        // Match Cutefish's half-pixel hairline by adjusting opacity after pixel snapping.
+        constexpr double weight = 0.5;
+        const int pixels = p.borderWidth(weight);
+        const double width = pixels / p.scale();
+        const auto separator = ui::color(ui::ColorId::HeaderSeparator);
+        const auto ink = separator.withAlpha((separator.a / 255.0) * (weight / width));
+        p.drawVerticalLine(rect.width - width, 0, rect.height, ink, pixels);
     }
 
 private:

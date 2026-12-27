@@ -38,12 +38,30 @@ static void checkGlyph(ui::View* parent){
     assert(visible>=pixels.width()/2);
 }
 
+static void checkSidebarDivider(ui::View* root){
+    auto* sidebar=findView<SidebarSurface>(root,[](auto*){return true;});
+    assert(sidebar);
+    // The half-pixel separator uses one device pixel through 2x, with increasing opacity.
+    int previousContrast=0;
+    for(double scale:{1.0,1.5,2.0}){
+        const auto pixels=sidebar->grab(scale);
+        assert(!pixels.isNull());
+        const int x=pixels.width()-1,y=pixels.height()/2;
+        assert(pixels.pixel(x-1,y)==pixels.pixel(x-2,y));
+        const int difference=int(pixels.pixel(x,y)&255)-int(pixels.pixel(x-1,y)&255);
+        const int contrast=ui::Theme::current().darkMode?difference:-difference;
+        assert(contrast>previousContrast);
+        previousContrast=contrast;
+    }
+}
+
 static void checkThemeIcons(ui::Window& window,const std::string& page,int categories,bool filePage){
     const auto original=ui::Theme::current();
     auto* root=window.contentView();
     // Switch the same live view twice, exercising glyph-cache recoloring.
     for(const auto& theme:{ui::Theme::light(),ui::Theme::dark(),ui::Theme::light()}){
         ui::Theme::setCurrent(theme);window.grab();
+        checkSidebarDivider(root);
         int navigationCount=0,categoryCount=0,dropCount=0;
         std::function<void(ui::View*)> visit=[&](ui::View* view){
             if(dynamic_cast<NavigationItem*>(view)){checkGlyph(view);navigationCount++;}
