@@ -29,6 +29,7 @@
 #include <ui/application.h>
 #include <ui/button.h>
 #include <ui/combo_box.h>
+#include <ui/color_provider.h>
 #include <ui/dialog_window.h>
 #include <ui/event.h>
 #include <ui/file_chooser.h>
@@ -287,6 +288,58 @@ static size_t preferredVariant(const std::vector<J> &choices, const Preferences 
 
     return selected;
 }
+
+// Native translucent sidebar over the compositor's background blur.
+class SidebarSurface : public ui::Column
+{
+public:
+    explicit SidebarSurface(ui::Window &window) : m_window(window)
+    {
+        setSpacing(12);
+    }
+
+protected:
+    void childrenLaidOut() override
+    {
+        const auto dimensions = m_window.size();
+
+        if (dimensions.width == m_blurWidth &&
+            dimensions.height == m_blurHeight)
+            return;
+
+        m_blurWidth = dimensions.width;
+        m_blurHeight = dimensions.height;
+
+        m_window.setBackgroundBlur(
+            {0, 0, m_blurWidth, m_blurHeight}, 12);
+    }
+
+    void paint(ui::Painter &p) override
+    {
+        const auto tint = m_window.backgroundGlassAvailable()
+            ? ui::color(m_window.isActive()
+                ? ui::ColorId::TranslucentWindowBackground
+                : ui::ColorId::TranslucentWindowBackgroundInactive)
+            : ui::Theme::current().secondBackground;
+
+        p.fillRect(localRect(), tint);
+    }
+
+private:
+    ui::Window &m_window;
+    double m_blurWidth = -1;
+    double m_blurHeight = -1;
+};
+
+// Keep the catalog content opaque independently of the sidebar.
+class ContentSurface : public ui::Column
+{
+protected:
+    void paint(ui::Painter &p) override
+    {
+        p.fillRect(localRect(), ui::Theme::current().background);
+    }
+};
 
 class Panel : public ui::Column
 {
@@ -827,6 +880,8 @@ class AppStore
         m_window.setMinimumSize({1000, 700});
         m_window.resize({1200, 850});
         m_window.setRestoreId("main");
+        m_window.setBackgroundColor(
+            ui::ColorRecipe(ui::Theme::current().background.withAlpha(0)));
 
         m_window.onCloseRequested = [this]
         {
@@ -856,7 +911,7 @@ class AppStore
         auto *body = drop->addChild<ui::Row>();
         size(body, -1, -1, true, true);
 
-        auto *sideSurface = body->addChild<Panel>(false, 0);
+        auto *sideSurface = body->addChild<SidebarSurface>(m_window);
         size(sideSurface, 192, -1, false, true);
         sideSurface->setMargins(ui::Margins::all(0));
 
@@ -901,7 +956,7 @@ class AppStore
         m_nav.push_back(about);
         m_navPages.push_back("about");
 
-        auto *main = body->addChild<ui::Column>();
+        auto *main = body->addChild<ContentSurface>();
         size(main, -1, -1, true, true);
         main->setMargins({26, 0, 26, 18});
         main->setSpacing(14);
