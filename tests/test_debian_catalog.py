@@ -9,7 +9,7 @@ import gi
 gi.require_version('AppStream', '1.0')
 from gi.repository import AppStream as As
 
-spec = importlib.util.spec_from_file_location('backend', Path(__file__).parents[1] / 'backend/app_center_backend.py')
+spec = importlib.util.spec_from_file_location('backend', Path(__file__).parents[1] / 'backend/app_store_backend.py')
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 

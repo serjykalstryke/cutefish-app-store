@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 os.environ['DBUS_SYSTEM_BUS_ADDRESS']=os.environ['DBUS_SESSION_BUS_ADDRESS']
-spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_center_backend.py')
+spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_store_backend.py')
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 class ProtocolTest(unittest.TestCase):
  @classmethod
@@ -37,11 +37,11 @@ class ProtocolTest(unittest.TestCase):
   rows=b.debian_sources();self.assertEqual(rows,[dict(id='fixture-repo:exact-id',name='A Debian repository',enabled=True)])
   approved=b.plan_source(dict(source='deb',id=rows[0]['id']),'disable');b.apply_source(approved)
   self.assertFalse(b.debian_sources()[0]['enabled'])
-  with self.assertRaisesRegex(b.AppCenterError,'already'):b.apply_source(approved)
+  with self.assertRaisesRegex(b.AppStoreError,'already'):b.apply_source(approved)
   b.apply_source(b.plan_source(dict(source='deb',id=rows[0]['id']),'enable'))
   self.assertTrue(b.debian_sources()[0]['enabled'])
  def test_errors_reach_the_caller(self):
-  with self.assertRaisesRegex(b.AppCenterError,'Fixture error'):b.PackageKit().transaction('GetUpdates','(t)',(0,))
+  with self.assertRaisesRegex(b.AppStoreError,'Fixture error'):b.PackageKit().transaction('GetUpdates','(t)',(0,))
  def test_scheduled_refresh_requests_no_interaction(self):
   pk=b.PackageKit(interactive=False)
   self.assertEqual(pk.call_flags,pk.Gio.DBusCallFlags.NONE)

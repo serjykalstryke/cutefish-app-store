@@ -39,14 +39,14 @@ jobs:
           test "$arch" = "${{ matrix.arch }}"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
           cmake --build build --parallel 2
-          python3 scripts/package.py build/cutefish-app-center --architecture "$arch"
-          deb=$(echo ./cutefish-app-center_*_"$arch".deb)
+          python3 scripts/package.py build/cutefish-app-store --architecture "$arch"
+          deb=$(echo ./cutefish-app-store_*_"$arch".deb)
           test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
           apt-get install -yqq --no-install-recommends "$deb"
-          cmp build/cutefish-app-center /usr/bin/cutefish-app-center
-          python3 scripts/package.py /usr/bin/cutefish-app-center --check-only
+          cmp build/cutefish-app-store /usr/bin/cutefish-app-store
+          python3 scripts/package.py /usr/bin/cutefish-app-store --check-only
       - uses: actions/upload-artifact@v4
         with:
-          name: cutefish-app-center-${{ matrix.arch }}
+          name: cutefish-app-store-${{ matrix.arch }}
           path: '*.deb'
           if-no-files-found: error

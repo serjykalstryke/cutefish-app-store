@@ -1,9 +1,12 @@
 """Real ELF fixtures catch missing and accidentally static runtime linkage."""
+import configparser
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SCRIPT=Path(__file__).parents[1]/'scripts/package.py'
@@ -33,6 +36,54 @@ class PackagingTests(unittest.TestCase):
         result=self.check('shared');self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('Runtime dependencies verified',result.stdout)
         self.assertEqual(list(self.root.glob('*.deb')),[])
+    @unittest.skipUnless(shutil.which('dpkg-deb'), 'requires Debian packaging tools')
+    def test_installed_app_store_identity_and_upgrade(self):
+        package = 'cutefish-app-store'
+        app_id = 'org.cutefish.AppStore'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run([sys.executable, str(SCRIPT), str(self.root/'shared')],
+                           cwd=root, check=True, capture_output=True)
+            deb, = root.glob(package + '_*.deb')
+            def field(name):
+                return subprocess.check_output(['dpkg-deb', '-f', deb, name], text=True).strip()
+
+            self.assertEqual(field('Package'), package)
+            # The last App Center package conflicts with anything providing
+            # cutefish-store, even when it replaces App Center itself.
+            self.assertEqual(field('Provides').split()[0], 'cutefish-app-center')
+            self.assertNotIn('cutefish-store', field('Provides'))
+            for relation in ('Replaces', 'Conflicts'):
+                names = {item.strip().split()[0] for item in field(relation).split(',')}
+                self.assertTrue({'cutefish-app-center', 'cutefish-store'} <= names)
+
+            subprocess.run(['dpkg-deb', '-x', deb, root], check=True)
+            share = root/'usr/share'
+            backend = root/'usr/libexec'/package
+            self.assertTrue((root/'usr/bin'/package).is_file())
+            self.assertTrue((backend/'app_store_backend.py').is_file())
+            brand = json.loads((share/package/'branding.json').read_text())
+            self.assertEqual(brand['display_name'], 'App Store')
+            self.assertEqual(brand['sidebar_name'], 'App Store')
+            self.assertEqual(brand['icon'], app_id)
+            self.assertTrue((share/'icons/hicolor/scalable/apps'/(app_id+'.svg')).is_file())
+            metadata = ET.parse(share/'metainfo'/(app_id+'.metainfo.xml'))
+            self.assertEqual(metadata.findtext('name'), 'App Store')
+            self.assertEqual(metadata.findtext('id'), app_id)
+            self.assertEqual(metadata.findtext('provides/binary'), package)
+            self.assertEqual(metadata.findtext('launchable'), app_id+'.desktop')
+            desktop = configparser.ConfigParser(interpolation=None)
+            desktop.read(share/'applications'/(app_id+'.desktop'))
+            self.assertEqual(desktop['Desktop Entry']['Name'], 'App Store')
+            self.assertEqual(desktop['Desktop Entry']['Icon'], app_id)
+            self.assertEqual(desktop['Desktop Entry']['Exec'], package+' %f')
+            self.assertEqual(desktop['Desktop Action Updates']['Exec'], package+' --updates')
+            monitor = configparser.ConfigParser(interpolation=None)
+            monitor.read(root/'etc/xdg/autostart'/(app_id+'.UpdateMonitor.desktop'))
+            for key in ('Exec', 'TryExec'):
+                self.assertEqual(root/monitor['Desktop Entry'][key].lstrip('/'), backend/'update_indicator.py')
+            self.assertTrue((backend/'update_indicator.py').is_file())
+
     def test_wrong_architecture_is_rejected(self):
         binary = self.root/'shared'
         machine = int.from_bytes(binary.read_bytes()[18:20], 'little')

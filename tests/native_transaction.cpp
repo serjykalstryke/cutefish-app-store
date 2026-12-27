@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 
@@ -72,16 +72,16 @@ int main(int argc, char** argv)
         (std::filesystem::path(__FILE__).parent_path()
          / "transaction_fixture.py").string();
 
-    setenv("CUTEFISH_APP_CENTER_BACKEND", backend.c_str(), 1);
-    setenv("APP_CENTER_TRANSACTION_FIXTURE_DIR", fixture.c_str(), 1);
+    setenv("CUTEFISH_APP_STORE_BACKEND", backend.c_str(), 1);
+    setenv("APP_STORE_TRANSACTION_FIXTURE_DIR", fixture.c_str(), 1);
 
     ui::Application app(
         argc, argv, ui::Application::Platform::Headless);
 
-    AppCenter center(app, false);
-    center.show();
+    AppStore store(app, false);
+    store.show();
 
-    auto& window = center.window();
+    auto& window = store.window();
     window.grab();
 
     auto search = [&]

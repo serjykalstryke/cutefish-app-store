@@ -1,9 +1,11 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from gi.repository import Gio, GLib
 
@@ -16,6 +18,21 @@ spec.loader.exec_module(indicator)
 
 
 class UpdateIndicatorTests(unittest.TestCase):
+    def test_store_identity_and_upgrade_paths(self):
+        self.assertEqual(indicator.APP_ID, 'org.cutefish.AppStore')
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XDG_DATA_HOME=directory):
+            home = Path(directory)
+            old = home / 'cutefish-app-center/update-check.json'
+            current = home / 'cutefish-app-store/update-check.json'
+            args = ('XDG_DATA_HOME', '.local/share', 'update-check.json')
+            self.assertEqual(indicator.xdg_record(*args), current)
+            old.parent.mkdir()
+            old.touch()
+            self.assertEqual(indicator.xdg_record(*args), old)
+            current.parent.mkdir()
+            current.touch()
+            self.assertEqual(indicator.xdg_record(*args), current)
+
     def test_only_opted_in_valid_update_reports_are_shown(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / 'update-check.json'

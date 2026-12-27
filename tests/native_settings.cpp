@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -19,6 +19,19 @@ static void click(ui::Window& window,ui::View* view){
     }
     window.grab();ui::TestInput::click(window,view->mapToWindow({view->geometry().width/2,view->geometry().height/2}));
 }
+static void checkUpgradePaths(const std::filesystem::path &folder)
+{
+    const auto previous = folder / "cutefish-app-center/preferences.json";
+    const auto current = folder / "cutefish-app-store/preferences.json";
+    std::filesystem::create_directories(previous.parent_path());
+    std::filesystem::create_directories(current.parent_path());
+    std::filesystem::remove(current);
+    std::ofstream(previous) << R"({"version":1,"update_check_interval":"weekly"})";
+    assert(Preferences(appStoreRecord(folder, "preferences.json")).updateCheckIntervalIndex() == 2);
+    std::ofstream(current) << R"({"version":1,"update_check_interval":"daily"})";
+    assert(Preferences(appStoreRecord(folder, "preferences.json")).updateCheckIntervalIndex() == 1);
+}
+
 static void policyChecks(const std::filesystem::path& folder){
     auto path=folder/"policy.json";std::filesystem::remove(path);Preferences prefs(path);std::string error;
     assert(prefs.sourceOrder()==Preferences::formats());assert(prefs.rememberChoices());assert(prefs.choices().empty());
@@ -63,18 +76,19 @@ static void policyChecks(const std::filesystem::path& folder){
 int main(int argc,char** argv){
     isolatePreferences("native_settings");
     auto folder=std::filesystem::absolute("work/settings-fixture");std::filesystem::create_directories(folder);policyChecks(folder);
-    auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_CENTER_BACKEND",backend.c_str(),1);
-    setenv("APP_CENTER_SEARCH_FIXTURE_DIR",folder.c_str(),1);setenv("APP_CENTER_SETTINGS_FIXTURE","1",1);
+    checkUpgradePaths(folder);
+    auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);
+    setenv("APP_STORE_SEARCH_FIXTURE_DIR",folder.c_str(),1);setenv("APP_STORE_SETTINGS_FIXTURE","1",1);
     ui::Application app(argc,argv,ui::Application::Platform::Headless);
-    auto center=std::make_unique<AppCenter>(app,false);center->show();
-    auto search=[&]{auto& w=center->window();auto* field=find<ui::SearchField>(w.contentView(),[](auto*){return true;});field->setText("example");field->onAccepted();};
-    auto choices=[&]{return find<ui::ComboBox>(center->window().contentView(),[](auto* combo){return combo->items().size()==5 && combo->items()[0].starts_with("Debian");});};
-    auto button=[&](const std::string& tip){return find<ui::Button>(center->window().contentView(),[&](auto* b){return b->toolTip()==tip;});};
-    auto restart=[&]{center.reset();center=std::make_unique<AppCenter>(app,false);center->show();search();};
+    auto store=std::make_unique<AppStore>(app,false);store->show();
+    auto search=[&]{auto& w=store->window();auto* field=find<ui::SearchField>(w.contentView(),[](auto*){return true;});field->setText("example");field->onAccepted();};
+    auto choices=[&]{return find<ui::ComboBox>(store->window().contentView(),[](auto* combo){return combo->items().size()==5 && combo->items()[0].starts_with("Debian");});};
+    auto button=[&](const std::string& tip){return find<ui::Button>(store->window().contentView(),[&](auto* b){return b->toolTip()==tip;});};
+    auto restart=[&]{store.reset();store=std::make_unique<AppStore>(app,false);store->show();search();};
     base::Timer poll(&app.loop());int stage=0,ticks=0;
     poll.onTimeout=[&]{
         if(++ticks>300){std::cerr<<"Settings test timeout at stage "<<stage<<"\n";app.quit(1);return;}
-        auto& w=center->window();w.grab();auto* root=w.contentView();
+        auto& w=store->window();w.grab();auto* root=w.contentView();
         auto ready=[&](const std::string& publisher){return text(root,publisher) && !text(root,"Loading app details…");};
         if(stage==0){
             ui::TestInput::setKeyboardFocus(w,true);ui::TestInput::typeKey(w,',',ui::ControlModifier);

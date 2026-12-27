@@ -55,21 +55,21 @@ namespace base = cutefish::base;
 using J = base::json::Value;
 using namespace std::chrono_literals;
 
-#ifndef APP_CENTER_BACKEND
-#define APP_CENTER_BACKEND "/usr/libexec/cutefish-app-center/app_center_backend.py"
+#ifndef APP_STORE_BACKEND
+#define APP_STORE_BACKEND "/usr/libexec/cutefish-app-store/app_store_backend.py"
 #endif
-#ifndef APP_CENTER_BRANDING_FILE
-#define APP_CENTER_BRANDING_FILE "/usr/share/cutefish-app-center/branding.json"
+#ifndef APP_STORE_BRANDING_FILE
+#define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
-#ifndef APP_CENTER_VERSION
-#define APP_CENTER_VERSION "0.8.0"
+#ifndef APP_STORE_VERSION
+#define APP_STORE_VERSION "0.8.0"
 #endif
 
 static J branding()
 {
-    std::string path = APP_CENTER_BRANDING_FILE;
+    std::string path = APP_STORE_BRANDING_FILE;
 
-    if (const char *overridePath = std::getenv("CUTEFISH_APP_CENTER_BRANDING"))
+    if (const char *overridePath = std::getenv("CUTEFISH_APP_STORE_BRANDING"))
         path = overridePath;
 
     std::ifstream file(path);
@@ -153,7 +153,7 @@ static J readUpdateSnapshot()
     if (const char *path = std::getenv("XDG_DATA_HOME"); path && std::filesystem::path(path).is_absolute())
         data = path;
 
-    const auto path = data / "cutefish-app-center/update-check.json";
+    const auto path = appStoreRecord(data, "update-check.json");
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
         return {};
@@ -805,23 +805,23 @@ class DropPanel : public Panel
     bool m_active = false;
 };
 
-class AppCenter
+class AppStore
 {
   public:
-    AppCenter(ui::Application &app, bool preview, bool startOnUpdates = false)
+    AppStore(ui::Application &app, bool preview, bool startOnUpdates = false)
         : m_app(app), m_preview(preview), m_debounce(&app.loop()), m_iconDebounce(&app.loop())
     {
         registerInterfaceIcons();
 
         m_sourceChoices = m_preferences.choices();
         auto brand = branding();
-        const auto displayName = brand["display_name"].toString("Cutefish App Center");
+        const auto displayName = brand["display_name"].toString("App Store");
 
         m_displayName = displayName;
         m_author = brand["author"].toString("David Stinnett");
-        m_brandIcon = brand["icon"].toString("org.cutefish.AppCenter");
+        m_brandIcon = brand["icon"].toString("org.cutefish.AppStore");
         m_distribution = brand["distribution_label"].toString("Debian 13");
-        m_projectUrl = brand["project_url"].toString("https://github.com/serjykalstryke/cutefish-app-center");
+        m_projectUrl = brand["project_url"].toString("https://github.com/serjykalstryke/cutefish-app-store");
 
         m_window.setTitle(displayName);
         m_window.setMinimumSize({1000, 700});
@@ -874,9 +874,9 @@ class AppCenter
         brandRow->setSpacing(10);
         size(brandRow, -1, 54, true);
 
-        auto *mark = brandRow->addChild<ui::IconImage>(brand["icon"].toString("org.cutefish.AppCenter"), 36);
+        auto *mark = brandRow->addChild<ui::IconImage>(m_brandIcon, 36);
         size(mark, 36, 36);
-        label(brandRow, brand["sidebar_name"].toString("App Center"), 16, 650, true);
+        label(brandRow, brand["sidebar_name"].toString("App Store"), 16, 650, true);
         size(sidebar->addChild<ui::View>(), -1, 8);
 
         for (const auto &entry : std::vector<std::vector<std::string>>{{"Catalog", "discover", "grid"},
@@ -891,7 +891,7 @@ class AppCenter
 
         sidebar->addStretch();
 
-        auto *settings = sidebar->addChild<NavigationItem>("Settings", "app-center-settings");
+        auto *settings = sidebar->addChild<NavigationItem>("Settings", "app-store-settings");
         settings->onClicked = [this] { navigate("settings"); };
         m_nav.push_back(settings);
         m_navPages.push_back("settings");
@@ -1097,7 +1097,7 @@ class AppCenter
         }
     }
 
-    ~AppCenter()
+    ~AppStore()
     {
         cancelDetails();
         cancelDiscover();
@@ -1297,9 +1297,9 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
+        std::string backend = APP_STORE_BACKEND;
 
-        if (const char *env = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        if (const char *env = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = env;
 
         if (!m_process->start("/usr/bin/python3", {backend}))
@@ -1689,9 +1689,9 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
+        std::string backend = APP_STORE_BACKEND;
 
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = path;
 
         if (!m_updateProcess->start("/usr/bin/python3", {backend}))
@@ -1739,9 +1739,9 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
+        std::string backend = APP_STORE_BACKEND;
 
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = path;
 
         if (!m_updateStatusProcess->start("/usr/bin/python3", {backend}))
@@ -2143,9 +2143,9 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
+        std::string backend = APP_STORE_BACKEND;
 
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = path;
 
         if (!m_discoverProcess->start("/usr/bin/python3", {backend}))
@@ -2245,14 +2245,14 @@ class AppCenter
         size(categories, -1, -1, true);
 
         for (const auto &category : std::vector<std::vector<std::string>>{
-                 {"Internet", "Browsers, mail and chat", "app-center-internet", "internet"},
-                 {"Graphics", "Images, illustration and design", "app-center-graphics", "graphics"},
-                 {"Office", "Documents and productivity", "app-center-office", "office"},
-                 {"Audio & Video", "Music, players and editing", "app-center-media", "audio video"},
-                 {"Development", "Editors and developer tools", "app-center-development", "development"},
-                 {"Games", "Puzzles, strategy and more", "app-center-games", "games"},
-                 {"Education", "Learning and reference", "app-center-education", "education"},
-                 {"Utilities", "Useful everyday tools", "app-center-utilities", "utilities"}})
+                 {"Internet", "Browsers, mail and chat", "app-store-internet", "internet"},
+                 {"Graphics", "Images, illustration and design", "app-store-graphics", "graphics"},
+                 {"Office", "Documents and productivity", "app-store-office", "office"},
+                 {"Audio & Video", "Music, players and editing", "app-store-media", "audio video"},
+                 {"Development", "Editors and developer tools", "app-store-development", "development"},
+                 {"Games", "Puzzles, strategy and more", "app-store-games", "games"},
+                 {"Education", "Learning and reference", "app-store-education", "education"},
+                 {"Utilities", "Useful everyday tools", "app-store-utilities", "utilities"}})
         {
             auto *tile = categories->addChild<CategoryTile>(category[0], category[1], category[2]);
             auto query = category[3], name = category[0];
@@ -3054,7 +3054,7 @@ class AppCenter
         title->setSpacing(8);
         size(title, -1, -1, true);
         label(title, m_displayName, 26, 700, true);
-        label(title, std::string("Version ") + APP_CENTER_VERSION, 13, 400, true);
+        label(title, std::string("Version ") + APP_STORE_VERSION, 13, 400, true);
         label(panel, "A software manager for the Cutefish desktop.", 15, 400, true);
 
         auto *author = panel->addChild<ui::Column>();
@@ -3379,8 +3379,8 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        std::string backend = APP_STORE_BACKEND;
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = path;
         if (!m_iconProcess->start("/usr/bin/python3", {backend}))
             m_iconProcess.reset();
@@ -3536,7 +3536,7 @@ class AppCenter
                       [this]
                       {
                           openWebsite("https://github.com/serjykalstryke/"
-                                      "cutefish-app-center#build-from-source-on-debian-13");
+                                      "cutefish-app-store#build-from-source-on-debian-13");
                       });
 
         m_app.setMainMenu(m_mainMenu.get());
@@ -3615,8 +3615,8 @@ class AppCenter
                 });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        std::string backend = APP_STORE_BACKEND;
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = path;
 
         if (!m_detailProcess->start("/usr/bin/python3", {backend}))
@@ -3880,7 +3880,7 @@ class AppCenter
 
         label(content,
               "This removes all application-specific Flatpak overrides "
-              "for your account, including changes made outside App Center.",
+              "for your account, including changes made outside App Store.",
               13, 400, true);
 
         label(content,
@@ -4561,9 +4561,9 @@ class AppCenter
             });
         };
 
-        std::string backend = APP_CENTER_BACKEND;
+        std::string backend = APP_STORE_BACKEND;
 
-        if (const char *env = std::getenv("CUTEFISH_APP_CENTER_BACKEND"))
+        if (const char *env = std::getenv("CUTEFISH_APP_STORE_BACKEND"))
             backend = env;
 
         if (!m_transactionProcess->start("/usr/bin/python3", {backend}))
@@ -4733,7 +4733,7 @@ int main(int argc, char **argv)
         }
         else if (arg == "--help")
         {
-            std::cout << "cutefish-app-center [FILE.deb|FILE.AppImage|--updates] "
+            std::cout << "cutefish-app-store [FILE.deb|FILE.AppImage|--updates] "
                          "[--preview] [--screenshot PATH]\n";
             return 0;
         }
@@ -4742,9 +4742,9 @@ int main(int argc, char **argv)
     }
     ui::Application app(argc, argv,
                         screenshot.empty() ? ui::Application::Platform::Wayland : ui::Application::Platform::Headless);
-    app.setApplicationId("org.cutefish.AppCenter");
+    app.setApplicationId("org.cutefish.AppStore");
 
-    AppCenter store(app, preview, updates && path.empty());
+    AppStore store(app, preview, updates && path.empty());
     store.show();
 
     if (!screenshot.empty())

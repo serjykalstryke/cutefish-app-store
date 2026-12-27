@@ -1,8 +1,8 @@
 {
-  "display_name": "Cutefish App Center",
-  "sidebar_name": "App Center",
+  "display_name": "App Store",
+  "sidebar_name": "App Store",
   "author": "David Stinnett",
   "distribution_label": "Debian 13",
-  "icon": "org.cutefish.AppCenter",
-  "project_url": "https://github.com/serjykalstryke/cutefish-app-center"
+  "icon": "org.cutefish.AppStore",
+  "project_url": "https://github.com/serjykalstryke/cutefish-app-store"
 }

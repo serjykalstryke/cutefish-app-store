@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -21,7 +21,7 @@ static void choose(ui::ComboBox* c,int n){assert(c);c->setCurrentIndex(n);c->onA
 static AppRow* row(ui::View* root,const std::string& name){return findView<AppRow>(root,[&](auto* r){return text(r,name);});}
 static void seedUpdateSnapshot(const std::filesystem::path& fixture){
  auto data=fixture/"data";
- auto state=data/"cutefish-app-center";
+ auto state=data/"cutefish-app-store";
  std::filesystem::create_directories(state);
  setenv("XDG_DATA_HOME",data.c_str(),1);
  std::ofstream snapshot(state/"update-check.json");
@@ -31,8 +31,8 @@ int main(int argc,char** argv){
     isolatePreferences("native_management");
  bool live=argc>1 && std::string(argv[1])=="--live";
  auto fixture=std::filesystem::absolute("work/management-fixture");std::filesystem::create_directories(fixture);std::filesystem::create_directories("outputs");
- if(!live){auto provider=(std::filesystem::path(__FILE__).parent_path()/"management_fixture.py").string();setenv("CUTEFISH_APP_CENTER_BACKEND",provider.c_str(),1);setenv("APP_CENTER_MANAGEMENT_FIXTURE_DIR",fixture.c_str(),1);for(auto f:{"updated","apply.json","fail-source","partial","check.json","history.json"})std::filesystem::remove(fixture/f);seedUpdateSnapshot(fixture);}
- ui::Application app(argc,argv,ui::Application::Platform::Headless);AppCenter center(app,false,!live);auto& window=center.window();
+ if(!live){auto provider=(std::filesystem::path(__FILE__).parent_path()/"management_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",provider.c_str(),1);setenv("APP_STORE_MANAGEMENT_FIXTURE_DIR",fixture.c_str(),1);for(auto f:{"updated","apply.json","fail-source","partial","check.json","history.json"})std::filesystem::remove(fixture/f);seedUpdateSnapshot(fixture);}
+ ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false,!live);auto& window=store.window();
  if(!live){
   auto* root=window.contentView();
   assert(text(root,"Installed"));assert(!text(root,"App Catalog"));
@@ -40,7 +40,7 @@ int main(int argc,char** argv){
   assert(contains(root,"Verifying updates") && contains(root,"Last checked"));
   assert(row(root,"Cached Browser"));
  }
- center.show();window.grab();
+ store.show();window.grab();
  if(!live){
   auto* root=window.contentView();
   auto* all=findView<ui::DialogButton>(root,[](auto* b){return contains(b,"Update All");});
@@ -57,8 +57,8 @@ int main(int argc,char** argv){
   auto* all=findView<ui::DialogButton>(root,[](auto* b){return contains(b,"Update All");});
   if(live){
    if(contains(root," entries") && !contains(root,"Checking for updates") && !contains(root,"Loading app details")){
-    assert(!text(root,"Updates"));assert(combo(root,"Applications"));assert(window.grab().savePng("outputs/app-center-installed.png"));
-    choose(combo(root,"Applications"),1);window.grab();assert(window.grab().savePng("outputs/app-center-all-software.png"));std::cout<<"Live unified installed list, application filter and update summary rendered.\n";app.quit();
+    assert(!text(root,"Updates"));assert(combo(root,"Applications"));assert(window.grab().savePng("outputs/app-store-installed.png"));
+    choose(combo(root,"Applications"),1);window.grab();assert(window.grab().savePng("outputs/app-store-all-software.png"));std::cout<<"Live unified installed list, application filter and update summary rendered.\n";app.quit();
    }return;
   }
   if(stage==-1 && all && all->isEnabled() && row(root,"libc6") && contains(root,"Last checked")){

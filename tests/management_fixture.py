@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import time
 
-request=json.loads(sys.stdin.readline());root=Path(os.environ['APP_CENTER_MANAGEMENT_FIXTURE_DIR']);root.mkdir(parents=True,exist_ok=True)
+request=json.loads(sys.stdin.readline());root=Path(os.environ['APP_STORE_MANAGEMENT_FIXTURE_DIR']);root.mkdir(parents=True,exist_ok=True)
 base=dict(source='deb',scope='system',version='1.0',installed_version='1.0',architecture='amd64',installed=True,icon='application-x-executable',is_application=True,summary='An installed application')
 items=[dict(base,id='alpha',name='Alpha',install_key='deb-alpha'),dict(base,id='zulu',name='Zulu',install_key='deb-zulu'),dict(base,id='libc6',name='libc6',install_key='deb-libc6',is_application=False,protected=True),dict(base,source='flatpak',id='org.example.Writer',name='Writer',install_key='flatpak-user',scope='user',arch='x86_64',branch='stable',remote='flathub'),dict(base,source='flatpak',id='org.example.Writer',name='Writer',install_key='flatpak-system',scope='system',arch='x86_64',branch='stable',remote='flathub'),dict(base,source='flatpak',id='org.example.Platform',name='Example Platform',install_key='flatpak-runtime',is_application=False,ref_kind='runtime',arch='x86_64',branch='stable',remote='flathub'),dict(base,source='snap',id='core24',name='Core 24',install_key='snap-core',is_application=False),dict(base,source='appimage',id='a'*64,name='Portable',install_key='appimage-portable')]
 updates=[dict(i,update_available=True,update_version='2.0',version='2.0',package_id=i['id']+';2.0;amd64;repo') for i in items if i['id']!='alpha' and i['source']!='appimage']
@@ -23,7 +23,7 @@ elif request['op']=='update_inventory':
 elif request['op']=='update_check_status':
  check=root/'check.json'
  if not check.exists():
-  check=Path(os.environ['XDG_DATA_HOME'])/'cutefish-app-center/update-check.json'
+  check=Path(os.environ['XDG_DATA_HOME'])/'cutefish-app-store/update-check.json'
  result=json.loads(check.read_text()) if check.exists() else {}
  result.pop('items',None)
 elif request['op']=='update_history':

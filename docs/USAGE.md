@@ -1,12 +1,12 @@
-# Using Cutefish App Center
+# Using App Store
 
-[Install App Center](../README.md#install) · [Software sources](SOURCES.md) ·
+[Install App Store](../README.md#install) · [Software sources](SOURCES.md) ·
 [Keyboard shortcuts](#keyboard-shortcuts) · [Troubleshooting](#troubleshooting)
 
 ## Verify a download
 
 Before installing, save the `.deb` and `SHA256SUMS` from the
-[same release](https://github.com/serjykalstryke/cutefish-app-center/releases)
+[same release](https://github.com/serjykalstryke/cutefish-app-store/releases)
 in one folder. Open a terminal there and run
 
 ```sh
@@ -56,9 +56,9 @@ repositories, beta catalogs, and system-wide Debian repository changes.
 In **Settings → Preferences**, move your preferred format to the top of
 **Preferred application formats**. For example, put Flatpak first for new
 apps, then choose Debian just for Krita. With **Remember source choices
-between sessions** enabled, App Center remembers that exception.
+between sessions** enabled, App Store remembers that exception.
 
-App Center uses a saved choice when available, then an existing installation,
+App Store uses a saved choice when available, then an existing installation,
 then your preferred format order. **Use Default Source** clears one app’s
 exception. Changing the order leaves installed copies and their update sources
 in place. See [how preferences are stored](PREFERENCES.md).
@@ -70,11 +70,11 @@ and select **Choose File…**. Review the proposed changes before confirming.
 You can also pass a file path from a terminal.
 
 ```sh
-cutefish-app-center ~/Downloads/example.deb
-cutefish-app-center ~/Downloads/Example.AppImage
+cutefish-app-store ~/Downloads/example.deb
+cutefish-app-store ~/Downloads/Example.AppImage
 ```
 
-App Center copies an imported AppImage into your personal library and creates
+App Store copies an imported AppImage into your personal library and creates
 a launcher. Removing it deletes the managed copy and launcher and keeps the
 original download and app data. Check the publisher’s site for updates.
 
@@ -104,7 +104,7 @@ Use the switches to enable or disable access to resources such as
 the camera, microphone, home directory, and external storage.
 Approve any administrator authorization requested by the desktop.
 
-App Center verifies each change with snapd before displaying the
+App Store verifies each change with snapd before displaying the
 updated state. Select **Reload** to retrieve the current permissions.
 
 Permission management is available for strictly confined Snaps.
@@ -125,18 +125,18 @@ after completion.
 ### Schedule checks
 
 In **Settings → Preferences → Background update checks**, choose **Daily**
-or **Weekly**. The default is **Off**. After first installing App Center,
+or **Weekly**. The default is **Off**. After first installing App Store,
 sign out and back in to start the session monitor. It checks while you’re
 signed in, even when the window is closed. Checks alone never install updates.
 Snap’s own automatic refresh schedule is separate.
 
-Click the update count in the top bar or run `cutefish-app-center --updates`
+Click the update count in the top bar or run `cutefish-app-store --updates`
 to see available updates.
 
 ### Recover from an interrupted update
 
 Open **Installed → Update History** to see up to 40 recent update attempts made
-through App Center for your account. If one source fails, earlier changes
+through App Store for your account. If one source fails, earlier changes
 can remain installed and later sources may be skipped. Check which changes
 finished and whether you need to restart. Select **Check for Updates** again
 to review what still needs attention.
@@ -155,11 +155,11 @@ to review what still needs attention.
 ## Troubleshooting
 
 **Debian apps or icons are missing.** Run `sudo apt update` after installing
-App Center, then reload the catalog. Some repositories don’t publish app
+App Store, then reload the catalog. Some repositories don’t publish app
 artwork. Try an exact package name if a category search misses a package.
 
 **Update All is unavailable.** Check for updates again and look for a source
-error. App Center can show the results it has while another source is
+error. App Store can show the results it has while another source is
 unavailable. Resolve the error in **Settings → Software Sources** and retry.
 
 **An AppImage reports a missing `libfuse.so.2`.** On Debian 13, install
@@ -169,6 +169,6 @@ unavailable. Resolve the error in **Settings → Software Sources** and retry.
 [Rebuild from source](DEVELOPMENT.md#build) in a fresh build directory with
 the system compiler, then rebuild and reinstall the package.
 
-For other problems, [report an issue](https://github.com/serjykalstryke/cutefish-app-center/issues).
+For other problems, [report an issue](https://github.com/serjykalstryke/cutefish-app-store/issues).
 Include the version from **About**, your desktop and Debian versions, the
 software source, and the exact error. Remove personal details from logs first.

@@ -4,8 +4,8 @@ import json
 import os
 from pathlib import Path
 import sys
-r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_CENTER_RELEASES_FIXTURE_DIR'])
-spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_center_backend.py');b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_STORE_RELEASES_FIXTURE_DIR'])
+spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_store_backend.py');b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 releases=b.catalog_releases()
 if r['op']=='discover':result=dict(items=[],warnings=[])
 elif r['op']=='sources':result=dict(providers=[dict(id=id,name=name,installed=True,available=True) for id,name in [('deb','Native (Debian)'),('flatpak','Flatpak'),('snap','Snap')]],repositories=[dict(source='flatpak',id='flathub'+suffix,display_name='Flathub'+suffix,display_url=url,scope='system',enabled=True,verified=True,installed_count=1,catalog_family='flathub',catalog_release=release) for suffix,url,release in [('', 'https://dl.flathub.org/repo/','stable'),('-beta','https://dl.flathub.org/beta-repo/','beta')]],debian_release=dict(available=True,current='system',managed=False))

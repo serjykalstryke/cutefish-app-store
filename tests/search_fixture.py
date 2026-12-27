@@ -6,16 +6,16 @@ from pathlib import Path
 import sys
 import time
 
-spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_center_backend.py')
+spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_store_backend.py')
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
-r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_CENTER_SEARCH_FIXTURE_DIR'])
+r=json.loads(sys.stdin.readline());root=Path(os.environ['APP_STORE_SEARCH_FIXTURE_DIR'])
 base=dict(name='Example Browser',summary='Browse the web',desktop_app=True,icon='application-x-executable',installed=False)
 records=[dict(base,source='flatpak',id='org.example.Browser',scope=scope,remote='flathub',branch='stable',arch='x86_64') for scope in ('system','user')]
 records += [dict(base,source='deb',id='example-browser',app_id='org.example.Browser.desktop',scope='system'),
             dict(base,source='snap',id='example-browser',scope='system',channel='stable',installed=True),
             dict(base,source='appimage',id='a'*64,name='Example_Browser',scope='catalog',catalog=True),
             dict(base,source='flatpak',id='org.example.Other',scope='system',remote='flathub',branch='stable',arch='x86_64',name='Other App')]
-if os.environ.get('APP_CENTER_SETTINGS_FIXTURE'):
+if os.environ.get('APP_STORE_SETTINGS_FIXTURE'):
     for item in records:item['installed']=False
 if r['op']=='discover':result=dict(items=[],warnings=[])
 elif r['op']=='list':

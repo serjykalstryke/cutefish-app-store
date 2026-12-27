@@ -17,6 +17,19 @@
 #include <unistd.h>
 #include <vector>
 
+// Keep existing records in place on upgrade. The backend and update monitor
+// must use the same files, including the lock next to the preferences file.
+inline std::filesystem::path appStoreRecord(const std::filesystem::path &home, const char *name)
+{
+    const auto current = home / "cutefish-app-store" / name;
+    const auto previous = home / "cutefish-app-center" / name;
+    std::error_code error;
+    if (!std::filesystem::exists(current, error) && !error && std::filesystem::exists(previous, error))
+        return previous;
+
+    return current;
+}
+
 class Preferences
 {
     using Json = cutefish::base::json::Value;
@@ -29,14 +42,14 @@ class Preferences
 
     static std::filesystem::path defaultPath()
     {
-        if (const char *path = std::getenv("CUTEFISH_APP_CENTER_PREFERENCES"); path && *path)
+        if (const char *path = std::getenv("CUTEFISH_APP_STORE_PREFERENCES"); path && *path)
             return path;
 
         std::filesystem::path config = cutefish::base::paths::configHome();
         if (const char *path = std::getenv("XDG_CONFIG_HOME"); path && std::filesystem::path(path).is_absolute())
             config = path;
 
-        return config / "cutefish-app-center/preferences.json";
+        return appStoreRecord(config, "preferences.json");
     }
 
     static const std::vector<std::string> &formats()

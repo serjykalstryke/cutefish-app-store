@@ -1,4 +1,4 @@
-#define main cutefish_app_center_program_main
+#define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
 #include "preferences_fixture.h"
@@ -27,7 +27,7 @@ static void click(ui::Window& w,ui::View* v) {
 int main(int argc,char** argv) {
     isolatePreferences("native_smoke");
     ui::Application app(argc,argv,ui::Application::Platform::Headless);
-    AppCenter store(app,false);store.show();auto& w=store.window();
+    AppStore store(app,false);store.show();auto& w=store.window();
     w.grab();assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     click(w,findLabel(w.contentView(),"Installed"));
     base::Timer poll(&app.loop());int stage=0,ticks=0;

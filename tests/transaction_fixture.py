@@ -7,7 +7,7 @@ import sys
 import time
 
 
-root = Path(os.environ["APP_CENTER_TRANSACTION_FIXTURE_DIR"])
+root = Path(os.environ["APP_STORE_TRANSACTION_FIXTURE_DIR"])
 root.mkdir(parents=True, exist_ok=True)
 
 request = json.loads(sys.stdin.readline())

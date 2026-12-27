@@ -1,4 +1,4 @@
-# Building and testing Cutefish App Center
+# Building and testing App Store
 
 Use Debian 13 on amd64 or arm64 with the
 [Cutefish APT repository](https://github.com/cutefishos/packaging#apt-repository)
@@ -13,8 +13,8 @@ sudo apt update
 sudo apt install build-essential cmake git python3 cutefish-toolkit pkg-config \
     libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libsystemd-dev
 
-git clone https://github.com/serjykalstryke/cutefish-app-center.git
-cd cutefish-app-center
+git clone https://github.com/serjykalstryke/cutefish-app-store.git
+cd cutefish-app-store
 cmake --preset default -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ```
@@ -24,15 +24,19 @@ If CMake cannot find `CutefishToolkit`, check that
 `dpkg -L cutefish-toolkit` lists `CutefishToolkitConfig.cmake`.
 
 To explore the interface in a Cutefish session with sample data and software
-operations disabled, run `./build/cutefish-app-center --preview`.
+operations disabled, run `./build/cutefish-app-store --preview`.
 
 ## Build a Debian package
 
 ```sh
-python3 scripts/package.py build/cutefish-app-center
-sudo apt install "./cutefish-app-center_0.8.0_$(dpkg --print-architecture).deb"
+python3 scripts/package.py build/cutefish-app-store
+sudo apt install "./cutefish-app-store_0.8.0_$(dpkg --print-architecture).deb"
 sudo apt update
 ```
+
+When upgrading, close the old application and finish any active transactions
+first. APT replaces the previous package. Sign out and back in to start the
+renamed update monitor. If you pinned the old launcher, pin App Store again.
 
 The package installs the launcher, file associations, session update monitor,
 and Polkit helper for Debian release changes. The final APT refresh loads
@@ -65,9 +69,9 @@ and branding files. **This mode can change installed software.** Use a
 disposable system for installation, update, removal, and repository tests.
 
 ```sh
-CUTEFISH_APP_CENTER_BACKEND="$PWD/backend/app_center_backend.py" \
-CUTEFISH_APP_CENTER_BRANDING="$PWD/data/branding.json" \
-./build/cutefish-app-center
+CUTEFISH_APP_STORE_BACKEND="$PWD/backend/app_store_backend.py" \
+CUTEFISH_APP_STORE_BRANDING="$PWD/data/branding.json" \
+./build/cutefish-app-store
 ```
 
 ## Code style
@@ -109,7 +113,7 @@ Enable the headless test targets in the same build directory. Assertions
 remain active in Release builds. Each test uses a private preferences file.
 
 ```sh
-cmake --preset default -DCMAKE_BUILD_TYPE=Release -DAPP_CENTER_BUILD_NATIVE_TEST=ON
+cmake --preset default -DCMAKE_BUILD_TYPE=Release -DAPP_STORE_BUILD_NATIVE_TEST=ON
 cmake --build build --parallel 2
 ```
 
@@ -119,17 +123,17 @@ These tests use local fixtures. They exercise the interface without installing
 apps or changing the host’s software sources.
 
 ```sh
-./build/cutefish-app-center-details-smoke
-./build/cutefish-app-center-home-smoke
-./build/cutefish-app-center-icons-smoke
-./build/cutefish-app-center-management-smoke
-./build/cutefish-app-center-search-smoke
-./build/cutefish-app-center-settings-smoke
-./build/cutefish-app-center-sources-smoke
-./build/cutefish-app-center-releases-smoke
-./build/cutefish-app-center-transaction-smoke
-./build/cutefish-app-center-transaction-smoke --fail
-./build/cutefish-app-center-permissions-smoke
+./build/cutefish-app-store-details-smoke
+./build/cutefish-app-store-home-smoke
+./build/cutefish-app-store-icons-smoke
+./build/cutefish-app-store-management-smoke
+./build/cutefish-app-store-search-smoke
+./build/cutefish-app-store-settings-smoke
+./build/cutefish-app-store-sources-smoke
+./build/cutefish-app-store-releases-smoke
+./build/cutefish-app-store-transaction-smoke
+./build/cutefish-app-store-transaction-smoke --fail
+./build/cutefish-app-store-permissions-smoke
 ```
 
 | Test | Coverage | Optional live mode |
@@ -154,16 +158,16 @@ Flathub with a refreshed catalog before running it.
 
 ```sh
 mkdir -p work outputs
-CUTEFISH_APP_CENTER_BACKEND="$PWD/backend/app_center_backend.py" \
-./build/cutefish-app-center-native-smoke
+CUTEFISH_APP_STORE_BACKEND="$PWD/backend/app_store_backend.py" \
+./build/cutefish-app-store-native-smoke
 ```
 
 For a live mode from the table, point the test at the checkout’s backend
 the same way. This example saves `outputs/app-details.png`.
 
 ```sh
-CUTEFISH_APP_CENTER_BACKEND="$PWD/backend/app_center_backend.py" \
-./build/cutefish-app-center-details-smoke --live
+CUTEFISH_APP_STORE_BACKEND="$PWD/backend/app_store_backend.py" \
+./build/cutefish-app-store-details-smoke --live
 ```
 
 See the [validation notes](VALIDATION.md) for past results and their limits,
