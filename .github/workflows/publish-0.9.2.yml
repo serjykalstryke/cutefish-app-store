@@ -1,0 +1,65 @@
+name: Publish Cutefish App Store 0.9.2
+on:
+  push:
+    branches: [release/publish-v0.9.2]
+permissions: {}
+jobs:
+  publish:
+    if: github.event.created && github.repository == 'serjykalstryke/cutefish-app-store'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: serjykalstryke/cutefish-app-store
+      TARGET: 9d6e08371993fca6414f8db18a7cbe8ea80f9402
+      RUN_ID: "52158190255"
+      TAG: v0.9.2
+    steps:
+      - name: Check the merged commit and both native artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$TARGET" '.head_sha == $sha and .path == ".github/workflows/packages.yml" and .conclusion == "success" and .event == "push" and .head_branch == "release/native-packages"'
+          for arch in amd64 arm64; do
+            gh run download "$RUN_ID" --name "cutefish-app-store-$arch" --dir "$arch"
+            deb="cutefish-app-store_0.9.2_$arch.deb"
+            test -f "$arch/$deb" && test ! -L "$arch/$deb"
+            test "$(dpkg-deb -f "$arch/$deb" Package)" = cutefish-app-store
+            test "$(dpkg-deb -f "$arch/$deb" Version)" = 0.9.2
+            test "$(dpkg-deb -f "$arch/$deb" Architecture)" = "$arch"
+            mv "$arch/$deb" "$deb"
+          done
+          cat > SHA256SUMS <<'SUMS'
+          0c2b55679cf043577371c254590dc9be9d30074dbaf25f0569f83af49aba671c  cutefish-app-store_0.9.2_amd64.deb
+          eb216db8eafc4a546c22d77bc39a82335da347834c638923739d9e2b1ae8dbf6  cutefish-app-store_0.9.2_arm64.deb
+          SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - name: Tag the merged source and publish the verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          A subtle divider now separates the sidebar from the main content, matching other native Cutefish apps. The line adapts to light and dark themes and display scaling. The sidebar keeps its existing transparency, blur, and width.
+
+          ### Installation
+
+          Download the `.deb` for your architecture and open it in App Store. Choose `amd64` for 64-bit Intel or AMD systems and `arm64` for 64-bit ARM systems. SHA256SUMS includes checksums for both packages.
+          NOTES
+          tag_object=$(gh api "repos/$GH_REPO/git/tags" -f tag="$TAG" -f message="Cutefish App Store $TAG" -f object="$TARGET" -f type=commit --jq .sha)
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$tag_object" --silent
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$TARGET"
+          gh release create "$TAG" cutefish-app-store_0.9.2_{amd64,arm64}.deb SHA256SUMS --verify-tag --latest --title "Cutefish App Store 0.9.2" --notes-file notes.md
+      - name: Verify published downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --dir published
+          cmp SHA256SUMS published/SHA256SUMS
+          (cd published && sha256sum -c SHA256SUMS)
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '.tag_name == "v0.9.2" and (.assets | length) == 3 and (.draft | not) and (.prerelease | not)'
