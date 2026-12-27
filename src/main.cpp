@@ -1547,6 +1547,7 @@ class AppStore
         static const std::vector<std::string> sources = {"all", "deb", "flatpak", "snap", "appimage"};
         loadCatalogSearch(J::object({
             {"op", "list"},
+            {"progressive", true},
             {"mode", m_mode},
             {"query", m_search->text()},
             {"source", sources.at(std::max(0, m_source->currentIndex()))}
@@ -2100,9 +2101,11 @@ class AppStore
     void cancelCatalogSearch()
     {
         ++m_catalogGeneration;
+        m_catalogBuffer.clear();
 
         if (m_catalogProcess)
         {
+            m_catalogProcess->onStandardOutput = {};
             m_catalogProcess->onFinished = {};
             m_catalogProcess.reset();
         }
@@ -2124,6 +2127,41 @@ class AppStore
 
         m_catalogProcess->setStandardInput(
             data.serialize() + "\n");
+
+        m_catalogProcess->onStandardOutput =
+            [this, generation](std::string_view bytes)
+        {
+            if (generation != m_catalogGeneration)
+                return;
+
+            m_catalogBuffer.append(bytes);
+            size_t end;
+
+            while ((end = m_catalogBuffer.find('\n')) != std::string::npos)
+            {
+                auto event = J::parse(m_catalogBuffer.substr(0, end));
+                m_catalogBuffer.erase(0, end + 1);
+
+                if (!event || str(*event, "event") != "search_progress")
+                    continue;
+
+                auto snapshot = (*event)["result"];
+
+                m_app.loop().post(
+                    [this, generation, snapshot]
+                    {
+                        if (generation != m_catalogGeneration ||
+                            m_page != "discover" || m_busy)
+                            return;
+
+                        if (!snapshot["items"].toArray().empty())
+                        {
+                            cancelDetails();
+                            populate(snapshot, true);
+                        }
+                    });
+            }
+        };
 
         m_catalogProcess->onFinished =
             [this, generation](int, bool)
@@ -2151,7 +2189,7 @@ class AppStore
                     }
 
                     cancelDetails();
-                    populate(result);
+                    populate(result, true);
                 });
         };
 
@@ -3206,9 +3244,13 @@ class AppStore
         return str(item, "source") + ":" + str(item, "id");
     }
 
-    void populate(const J &result)
+    void populate(const J &result, bool preserveSelection = false)
     {
         cancelIcons();
+
+        const auto priorApplication =
+            preserveSelection && m_page == "discover"
+                ? m_activeApplication : std::string{};
 
         std::string priorKey;
         J priorDetails;
@@ -3282,6 +3324,10 @@ class AppStore
                     }
                 }
             }
+
+            if (!priorApplication.empty() &&
+                groupKey(m_groups[i][0]) == priorApplication)
+                selected = i;
 
             auto presentation = m_groups[i][0];
             if (m_page != "installed" && !str(presentation, "application_key").empty())
@@ -4756,6 +4802,7 @@ class AppStore
     J::Array m_featured;
     bool m_featuredLoaded = false;
     size_t m_featuredPage = 0;
+    std::string m_catalogBuffer;
     unsigned long m_catalogGeneration = 0;
     unsigned long m_discoverGeneration = 0;
     size_t m_selectedVariant = 0;

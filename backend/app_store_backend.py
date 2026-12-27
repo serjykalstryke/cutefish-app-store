@@ -3282,6 +3282,21 @@ def search_provider(source, query):
     return dict(items=items, warnings=warnings)
 
 
+def search_snapshot(items, warnings, query, sources):
+    ranked = ranked_search(
+        list(items), query, limit=300 * len(sources))
+    grouped, total = group_search_results(ranked)
+    return dict(
+        items=grouped,
+        warnings=sorted(warnings),
+        total=total,
+        message=(
+            'Showing up to 300 applications. Search to narrow the list.'
+            if total > 300 else ''
+        ),
+    )
+
+
 def listing(request):
     mode = request.get("mode", "installed")
     if mode not in ("search", "installed", "updates"):
@@ -3294,6 +3309,10 @@ def listing(request):
 
     sources = [request["source"]] if request.get("source", "all") != "all" else ["deb", "flatpak", "snap", "appimage"]
     items, warnings = [], []
+    completed = 0
+    progressive = (
+        mode == "search" and request.get("progressive") is True
+    )
 
     if mode == "search" and len(query) < 2:
         return {"items": [], "warnings": [], "message": "Type at least two characters to search your configured sources."}
@@ -3312,11 +3331,19 @@ def listing(request):
             except Exception as e:
                 warnings.append(source + ": " + str(e))
 
+            completed += 1
+
+            if progressive and completed < len(sources):
+                emit(dict(
+                    event="search_progress",
+                    completed=completed,
+                    providers=len(sources),
+                    result=search_snapshot(
+                        items, warnings, query, sources),
+                ))
+
     if mode == "search":
-        items = ranked_search(items, query, limit=300 * len(sources))
-        items, total = group_search_results(items)
-        return dict(items=items, warnings=sorted(warnings), total=total,
-                    message='Showing up to 300 applications. Search to narrow the list.' if total > 300 else '')
+        return search_snapshot(items, warnings, query, sources)
     else:
         items.sort(key=lambda x: (x["name"].casefold(), x["source"], x.get("scope", "")))
 

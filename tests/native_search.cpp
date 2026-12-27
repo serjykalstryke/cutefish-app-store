@@ -32,6 +32,25 @@ int main(int argc,char** argv){
     assert(w.grab().savePng("outputs/app-store-unified-search.png"));std::cout<<"Live Firefox application card and provider choices rendered.\n";app.quit();
    }return;
   }
+  if(!live && std::getenv("APP_STORE_PROGRESSIVE_FIXTURE")){
+   auto* other=find<AppRow>(root,[](auto* row){return text(row,"Other App");});
+   if(stage==0 && other && !choices(root)){
+    click(w,other);stage=1;
+   }else if(stage==1 && text(root,"Loading app details…")){
+    auto* first=find<AppRow>(root,[](auto* row){return text(row,"Example Browser");});
+    click(w,first);stage=2;
+   }else if(stage==2 && other && !choices(root) && text(root,"flatpak Publisher")){
+    click(w,other);stage=3;
+   }else if(stage==3 && ticks>50 && text(root,"flatpak Publisher") && !choices(root)){
+    auto* first=find<AppRow>(root,[](auto* row){return text(row,"Example Browser");});
+    click(w,first);stage=4;
+   }else if(stage==4 && choices(root) && text(root,"snap Publisher")){
+    std::cout<<"Progressive results and application switching passed.\\n";
+    app.quit();
+   }
+   return;
+  }
+
   if(stage==0 && choices(root) && text(root,"snap Publisher") && !text(root,"Loading app details…")){
    assert(text(root,"2 results · best matches first"));assert(text(root,"Example Browser"));assert(text(root,"Debian · Flatpak · Snap · AppImage"));assert(text(root,"Installed"));assert(text(root,"Open"));assert(text(root,"Remove"));
    assert(choices(root)->items()[0].find("Installed")!=std::string::npos);

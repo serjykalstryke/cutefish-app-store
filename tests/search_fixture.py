@@ -19,6 +19,15 @@ if os.environ.get('APP_STORE_SETTINGS_FIXTURE'):
     for item in records:item['installed']=False
 if r['op']=='discover':result=dict(items=[],warnings=[])
 elif r['op']=='list':
+    if os.environ.get('APP_STORE_PROGRESSIVE_FIXTURE') and r.get('progressive'):
+        items,total=b.group_search_results(records[:1]+records[-1:])
+        print(json.dumps(dict(
+            event='search_progress',
+            completed=1,
+            providers=4,
+            result=dict(items=items,warnings=[],total=total)
+        )),flush=True)
+        time.sleep(3)
     items,total=b.group_search_results(records);result=dict(items=items,warnings=[],total=total)
 elif r['op']=='details':
     item=dict(r['target'])
