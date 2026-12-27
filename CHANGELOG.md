@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1 — 2026-12-27
+
+### Improvements
+
+- Display progressive search results as software sources respond.
+- Allow application selection while search and details are loading.
+- Improve cancellation of outdated search and detail requests.
+- Preserve unified application cards and remembered source selections.
+- Add native translucent sidebar styling with compositor-backed blur.
+
 ## 0.9.0 — 2026-12-27
 
 - Rename Cutefish App Center to **App Store**. The package and executable are now

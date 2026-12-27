@@ -16,7 +16,7 @@
 
 ## Install
 
-App Store [0.9.0][release] runs on Debian 13 with the Cutefish desktop.
+App Store [0.9.1][release] runs on Debian 13 with the Cutefish desktop.
 Previously known as Cutefish App Center, the renamed package is designed
 to replace existing installations while preserving user preferences.
 Make sure the [Cutefish APT repository][apt] is enabled so APT can install
@@ -35,7 +35,7 @@ folder and run
 arch=$(dpkg --print-architecture)
 sudo apt update
 sudo apt install \
-  "./cutefish-app-store_0.9.0_$arch.deb"
+  "./cutefish-app-store_0.9.1_$arch.deb"
 sudo apt update
 ```
 
@@ -85,10 +85,10 @@ or read the [contribution guidelines](CONTRIBUTING.md) and
 
 An independent community project by David Stinnett · [BSD 3-Clause License](LICENSE)
 
-[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.9.0
+[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.9.1
 [apt]: https://github.com/cutefishos/packaging#apt-repository
-[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.0/cutefish-app-store_0.9.0_amd64.deb
-[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.0/cutefish-app-store_0.9.0_arm64.deb
-[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.0/SHA256SUMS
+[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.1/cutefish-app-store_0.9.1_amd64.deb
+[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.1/cutefish-app-store_0.9.1_arm64.deb
+[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.9.1/SHA256SUMS
 [sources]: docs/screenshots/software-sources.png
 [review]: docs/screenshots/install-review.png

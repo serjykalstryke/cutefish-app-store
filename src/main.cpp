@@ -29,6 +29,7 @@
 #include <ui/application.h>
 #include <ui/button.h>
 #include <ui/combo_box.h>
+#include <ui/color_provider.h>
 #include <ui/dialog_window.h>
 #include <ui/event.h>
 #include <ui/file_chooser.h>
@@ -62,7 +63,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.9.0"
+#define APP_STORE_VERSION "0.9.1"
 #endif
 
 static J branding()
@@ -287,6 +288,58 @@ static size_t preferredVariant(const std::vector<J> &choices, const Preferences 
 
     return selected;
 }
+
+// Native translucent sidebar over the compositor's background blur.
+class SidebarSurface : public ui::Column
+{
+public:
+    explicit SidebarSurface(ui::Window &window) : m_window(window)
+    {
+        setSpacing(12);
+    }
+
+protected:
+    void childrenLaidOut() override
+    {
+        const auto dimensions = m_window.size();
+
+        if (dimensions.width == m_blurWidth &&
+            dimensions.height == m_blurHeight)
+            return;
+
+        m_blurWidth = dimensions.width;
+        m_blurHeight = dimensions.height;
+
+        m_window.setBackgroundBlur(
+            {0, 0, m_blurWidth, m_blurHeight}, 12);
+    }
+
+    void paint(ui::Painter &p) override
+    {
+        const auto tint = m_window.backgroundGlassAvailable()
+            ? ui::color(m_window.isActive()
+                ? ui::ColorId::TranslucentWindowBackground
+                : ui::ColorId::TranslucentWindowBackgroundInactive)
+            : ui::Theme::current().secondBackground;
+
+        p.fillRect(localRect(), tint);
+    }
+
+private:
+    ui::Window &m_window;
+    double m_blurWidth = -1;
+    double m_blurHeight = -1;
+};
+
+// Keep the catalog content opaque independently of the sidebar.
+class ContentSurface : public ui::Column
+{
+protected:
+    void paint(ui::Painter &p) override
+    {
+        p.fillRect(localRect(), ui::Theme::current().background);
+    }
+};
 
 class Panel : public ui::Column
 {
@@ -827,6 +880,8 @@ class AppStore
         m_window.setMinimumSize({1000, 700});
         m_window.resize({1200, 850});
         m_window.setRestoreId("main");
+        m_window.setBackgroundColor(
+            ui::ColorRecipe(ui::Theme::current().background.withAlpha(0)));
 
         m_window.onCloseRequested = [this]
         {
@@ -856,7 +911,7 @@ class AppStore
         auto *body = drop->addChild<ui::Row>();
         size(body, -1, -1, true, true);
 
-        auto *sideSurface = body->addChild<Panel>(false, 0);
+        auto *sideSurface = body->addChild<SidebarSurface>(m_window);
         size(sideSurface, 192, -1, false, true);
         sideSurface->setMargins(ui::Margins::all(0));
 
@@ -901,7 +956,7 @@ class AppStore
         m_nav.push_back(about);
         m_navPages.push_back("about");
 
-        auto *main = body->addChild<ui::Column>();
+        auto *main = body->addChild<ContentSurface>();
         size(main, -1, -1, true, true);
         main->setMargins({26, 0, 26, 18});
         main->setSpacing(14);
@@ -934,6 +989,7 @@ class AppStore
         size(m_search, -1, 38, true);
         m_search->onTextEdited = [this]
         {
+            cancelCatalogSearch();
             if (m_page != "installed")
             {
                 m_page = "discover";
@@ -1099,6 +1155,8 @@ class AppStore
 
     ~AppStore()
     {
+        m_readProcessLifetime.reset();
+        cancelCatalogSearch();
         cancelDetails();
         cancelDiscover();
         cancelIcons();
@@ -1224,6 +1282,7 @@ class AppStore
             discardStartupUpdates();
         }
 
+        cancelCatalogSearch();
         m_debounce.stop();
         busy(true, mutating);
 
@@ -1457,6 +1516,8 @@ class AppStore
         if (m_busy)
             return;
 
+        cancelCatalogSearch();
+
         updateNavigation();
 
         const bool catalogPage = m_page == "discover" || m_page == "installed";
@@ -1540,11 +1601,13 @@ class AppStore
         m_footer->setVisible(true);
 
         static const std::vector<std::string> sources = {"all", "deb", "flatpak", "snap", "appimage"};
-        request(J::object({{"op", "list"},
-                           {"mode", m_mode},
-                           {"query", m_search->text()},
-                           {"source", sources.at(std::max(0, m_source->currentIndex()))}}),
-                [this](const J &result) { populate(result); });
+        loadCatalogSearch(J::object({
+            {"op", "list"},
+            {"progressive", true},
+            {"mode", m_mode},
+            {"query", m_search->text()},
+            {"source", sources.at(std::max(0, m_source->currentIndex()))}
+        }));
     }
 
     void cancelUpdateCheck()
@@ -2089,6 +2152,158 @@ class AppStore
         m_source->setCurrentIndex(0);
 
         refresh();
+    }
+
+    // Keep cancelled read-only processes alive until the event loop
+    // reports completion, avoiding a blocking destructor during navigation.
+    void retireReadProcess(std::unique_ptr<base::Process> &process)
+    {
+        if (!process)
+            return;
+
+        process->onStandardOutput = {};
+        process->onStandardError = {};
+        process->onFinished = {};
+
+        if (!process->isRunning())
+        {
+            process.reset();
+            return;
+        }
+
+        auto *retired = process.get();
+        m_retiredReadProcesses.push_back(std::move(process));
+
+        std::weak_ptr<int> lifetime = m_readProcessLifetime;
+
+        retired->onFinished = [this, retired, lifetime](int, bool)
+        {
+            if (lifetime.expired())
+                return;
+
+            m_app.loop().post([this, retired, lifetime]
+            {
+                if (lifetime.expired())
+                    return;
+
+                auto &processes = m_retiredReadProcesses;
+                processes.erase(
+                    std::remove_if(
+                        processes.begin(), processes.end(),
+                        [retired](const auto &entry)
+                        {
+                            return entry.get() == retired;
+                        }),
+                    processes.end());
+            });
+        };
+
+        retired->kill();
+    }
+
+    void cancelCatalogSearch()
+    {
+        ++m_catalogGeneration;
+        m_catalogBuffer.clear();
+
+        retireReadProcess(m_catalogProcess);
+    }
+
+    void loadCatalogSearch(const J &data)
+    {
+        if (m_preview || m_busy)
+            return;
+
+        cancelCatalogSearch();
+
+        const auto generation = m_catalogGeneration;
+
+        m_status->setText("Searching software sources…");
+
+        m_catalogProcess =
+            std::make_unique<base::Process>(&m_app.loop());
+
+        m_catalogProcess->setStandardInput(
+            data.serialize() + "\n");
+
+        m_catalogProcess->onStandardOutput =
+            [this, generation](std::string_view bytes)
+        {
+            if (generation != m_catalogGeneration)
+                return;
+
+            m_catalogBuffer.append(bytes);
+            size_t end;
+
+            while ((end = m_catalogBuffer.find('\n')) != std::string::npos)
+            {
+                auto event = J::parse(m_catalogBuffer.substr(0, end));
+                m_catalogBuffer.erase(0, end + 1);
+
+                if (!event || str(*event, "event") != "search_progress")
+                    continue;
+
+                auto snapshot = (*event)["result"];
+
+                m_app.loop().post(
+                    [this, generation, snapshot]
+                    {
+                        if (generation != m_catalogGeneration ||
+                            m_page != "discover" || m_busy)
+                            return;
+
+                        if (!snapshot["items"].toArray().empty())
+                        {
+                            cancelDetails();
+                            populate(snapshot, true);
+                        }
+                    });
+            }
+        };
+
+        m_catalogProcess->onFinished =
+            [this, generation](int, bool)
+        {
+            auto output = m_catalogProcess->standardOutput();
+
+            m_app.loop().post(
+                [this, generation, output]
+                {
+                    if (generation != m_catalogGeneration)
+                        return;
+
+                    m_catalogProcess.reset();
+
+                    if (m_page != "discover" || m_busy)
+                        return;
+
+                    const auto result = backendResult(output);
+
+                    if (!result["ok"].toBool())
+                    {
+                        m_status->setText(
+                            "Could not complete the search.");
+                        return;
+                    }
+
+                    cancelDetails();
+                    populate(result, true);
+                });
+        };
+
+        std::string backend = APP_STORE_BACKEND;
+
+        if (const char *env =
+                std::getenv("CUTEFISH_APP_STORE_BACKEND"))
+            backend = env;
+
+        if (!m_catalogProcess->start(
+                "/usr/bin/python3", {backend}))
+        {
+            m_catalogProcess.reset();
+            m_status->setText(
+                "Could not start the search service.");
+        }
     }
 
     void cancelDiscover()
@@ -3127,9 +3342,21 @@ class AppStore
         return str(item, "source") + ":" + str(item, "id");
     }
 
-    void populate(const J &result)
+    void populate(const J &result, bool preserveSelection = false)
     {
         cancelIcons();
+
+        const auto priorApplication =
+            preserveSelection && m_page == "discover"
+                ? m_activeApplication : std::string{};
+
+        std::map<std::string, J> resolvedVariants;
+
+        if (!priorApplication.empty())
+            for (const auto &variant : m_variants)
+                if (variant["details_loaded"].toBool())
+                    resolvedVariants.emplace(
+                        variantKey(variant), variant);
 
         std::string priorKey;
         J priorDetails;
@@ -3153,7 +3380,22 @@ class AppStore
                 keys[key] = m_groups.size();
                 m_groups.push_back({});
             }
-            m_groups[keys[key]].push_back(item);
+            auto resolved = resolvedVariants.find(variantKey(item));
+
+            if (key == priorApplication &&
+                resolved != resolvedVariants.end())
+            {
+                auto enriched = resolved->second;
+
+                for (auto field : {"application_key", "application_name",
+                                   "application_icon", "search_key"})
+                    if (!item[field].isNull())
+                        enriched.insert(field, item[field]);
+
+                m_groups[keys[key]].push_back(enriched);
+            }
+            else
+                m_groups[keys[key]].push_back(item);
         }
 
         auto *col = m_list->setContent<ui::Column>();
@@ -3203,6 +3445,10 @@ class AppStore
                     }
                 }
             }
+
+            if (!priorApplication.empty() &&
+                groupKey(m_groups[i][0]) == priorApplication)
+                selected = i;
 
             auto presentation = m_groups[i][0];
             if (m_page != "installed" && !str(presentation, "application_key").empty())
@@ -3409,11 +3655,7 @@ class AppStore
     void cancelDetails()
     {
         ++m_detailGeneration;
-        if (m_detailProcess)
-        {
-            m_detailProcess->onFinished = {};
-            m_detailProcess.reset();
-        }
+        retireReadProcess(m_detailProcess);
     }
 
     void setupMenu()
@@ -4677,6 +4919,8 @@ class AppStore
     J::Array m_featured;
     bool m_featuredLoaded = false;
     size_t m_featuredPage = 0;
+    std::string m_catalogBuffer;
+    unsigned long m_catalogGeneration = 0;
     unsigned long m_discoverGeneration = 0;
     size_t m_selectedVariant = 0;
     unsigned long m_detailGeneration = 0, m_iconGeneration = 0;
@@ -4702,6 +4946,9 @@ class AppStore
     std::vector<J> m_variants;
     std::string m_activeApplication;
     std::map<std::string, std::string> m_sourceChoices;
+    std::unique_ptr<base::Process> m_catalogProcess;
+    std::vector<std::unique_ptr<base::Process>> m_retiredReadProcesses;
+    std::shared_ptr<int> m_readProcessLifetime = std::make_shared<int>(0);
     std::unique_ptr<base::Process> m_process, m_detailProcess, m_discoverProcess, m_iconProcess, m_updateProcess;
     std::unique_ptr<base::Process> m_updateStatusProcess;
     std::unique_ptr<base::Process> m_transactionProcess;
