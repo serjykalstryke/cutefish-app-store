@@ -1100,6 +1100,7 @@ class AppStore
 
     ~AppStore()
     {
+        m_readProcessLifetime.reset();
         cancelCatalogSearch();
         cancelDetails();
         cancelDiscover();
@@ -2098,17 +2099,59 @@ class AppStore
         refresh();
     }
 
+    // Keep cancelled read-only processes alive until the event loop
+    // reports completion, avoiding a blocking destructor during navigation.
+    void retireReadProcess(std::unique_ptr<base::Process> &process)
+    {
+        if (!process)
+            return;
+
+        process->onStandardOutput = {};
+        process->onStandardError = {};
+        process->onFinished = {};
+
+        if (!process->isRunning())
+        {
+            process.reset();
+            return;
+        }
+
+        auto *retired = process.get();
+        m_retiredReadProcesses.push_back(std::move(process));
+
+        std::weak_ptr<int> lifetime = m_readProcessLifetime;
+
+        retired->onFinished = [this, retired, lifetime](int, bool)
+        {
+            if (lifetime.expired())
+                return;
+
+            m_app.loop().post([this, retired, lifetime]
+            {
+                if (lifetime.expired())
+                    return;
+
+                auto &processes = m_retiredReadProcesses;
+                processes.erase(
+                    std::remove_if(
+                        processes.begin(), processes.end(),
+                        [retired](const auto &entry)
+                        {
+                            return entry.get() == retired;
+                        }),
+                    processes.end());
+            });
+        };
+
+        retired->kill();
+    }
+
     void cancelCatalogSearch()
     {
         ++m_catalogGeneration;
         m_catalogBuffer.clear();
 
-        if (m_catalogProcess)
-        {
-            m_catalogProcess->onStandardOutput = {};
-            m_catalogProcess->onFinished = {};
-            m_catalogProcess.reset();
-        }
+        retireReadProcess(m_catalogProcess);
     }
 
     void loadCatalogSearch(const J &data)
@@ -3252,6 +3295,14 @@ class AppStore
             preserveSelection && m_page == "discover"
                 ? m_activeApplication : std::string{};
 
+        std::map<std::string, J> resolvedVariants;
+
+        if (!priorApplication.empty())
+            for (const auto &variant : m_variants)
+                if (variant["details_loaded"].toBool())
+                    resolvedVariants.emplace(
+                        variantKey(variant), variant);
+
         std::string priorKey;
         J priorDetails;
         if (m_page == "installed" && m_userSelected && m_selectedVariant < m_variants.size())
@@ -3274,7 +3325,22 @@ class AppStore
                 keys[key] = m_groups.size();
                 m_groups.push_back({});
             }
-            m_groups[keys[key]].push_back(item);
+            auto resolved = resolvedVariants.find(variantKey(item));
+
+            if (key == priorApplication &&
+                resolved != resolvedVariants.end())
+            {
+                auto enriched = resolved->second;
+
+                for (auto field : {"application_key", "application_name",
+                                   "application_icon", "search_key"})
+                    if (!item[field].isNull())
+                        enriched.insert(field, item[field]);
+
+                m_groups[keys[key]].push_back(enriched);
+            }
+            else
+                m_groups[keys[key]].push_back(item);
         }
 
         auto *col = m_list->setContent<ui::Column>();
@@ -3534,11 +3600,7 @@ class AppStore
     void cancelDetails()
     {
         ++m_detailGeneration;
-        if (m_detailProcess)
-        {
-            m_detailProcess->onFinished = {};
-            m_detailProcess.reset();
-        }
+        retireReadProcess(m_detailProcess);
     }
 
     void setupMenu()
@@ -4830,6 +4892,8 @@ class AppStore
     std::string m_activeApplication;
     std::map<std::string, std::string> m_sourceChoices;
     std::unique_ptr<base::Process> m_catalogProcess;
+    std::vector<std::unique_ptr<base::Process>> m_retiredReadProcesses;
+    std::shared_ptr<int> m_readProcessLifetime = std::make_shared<int>(0);
     std::unique_ptr<base::Process> m_process, m_detailProcess, m_discoverProcess, m_iconProcess, m_updateProcess;
     std::unique_ptr<base::Process> m_updateStatusProcess;
     std::unique_ptr<base::Process> m_transactionProcess;
