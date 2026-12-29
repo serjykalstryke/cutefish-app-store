@@ -22,11 +22,13 @@ before continuing.
 
 1. Open **Catalog** and search by name or category. Try `Krita` for a specific
    app or `image editors` to compare alternatives. Results under **Checking
-   availability…** are previews from the local Debian and Flatpak index.
-   You can select a preview while you wait for a source to confirm the app.
+   availability…** are local previews of Debian, Flatpak, AppImage and previously
+   found Snap apps. You can select a preview while its source confirms the app.
 2. Select a result. When the catalogs identify the same app, **Software source**
    lists its available formats together. Switch sources to see the version,
    publisher, screenshots, and installation status each one provides.
+   Click a screenshot to enlarge it over the store. Use the arrows to browse
+   and press `Esc` to return to the same screenshot in the info pane.
 3. Select **Install** to [review the proposed changes](screenshots/install-review.png).
    Check the source and any permissions or dependencies listed. Choose **Cancel**
    to go back or confirm the installation. The desktop may ask for authorization.
@@ -149,6 +151,8 @@ to review what still needs attention.
 | --- | --- |
 | Focus search | `Ctrl+F` |
 | Return to App Catalog and clear the search | `Alt+Left` |
+| Browse enlarged screenshots | `Left` or `Right` |
+| Close the screenshot viewer | `Esc` |
 | Choose a local file | `Ctrl+O` |
 | Reload the current view | `Ctrl+R` |
 | Open Settings | `Ctrl+,` |

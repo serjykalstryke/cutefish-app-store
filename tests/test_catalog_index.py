@@ -1,5 +1,6 @@
 """Local previews must never become authoritative source or package data."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -119,6 +120,146 @@ class IndexTests(unittest.TestCase):
         self.assertFalse(b.pending_previews(matches, {'deb'}, []))
         live, _ = b.group_search_results(matches)
         self.assertFalse(b.pending_previews(matches, {'flatpak'}, live))
+
+    def write_feed(self, entries):
+        path = b.cache_home() / 'appimage-feed.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        b.atomic_file(path, json.dumps({'items': entries}).encode())
+        return path
+
+    def test_appimage_index_matches_full_scan_and_keeps_detail_metadata(self):
+        entries = [
+            dict(name='Éditeur', categories=['RasterGraphics'], description='<p>Paint &amp; draw</p>',
+                 icons=['Editor/icon.png'], screenshots=['Editor/screen.png']),
+            dict(name='Other', description='Photo editing'),
+            dict(name='Viewer', categories=['RasterGraphics', 'Viewer']),
+            None, dict(name=None),
+        ]
+        self.write_feed(entries)
+        queries = ['image editors', 'ÉD', 'paint draw', 'viewer', 'not found', '%_']
+        with patch.object(b, 'write_appimage_index', side_effect=OSError('read-only cache')):
+            expected = [b.appimage_catalog(q) for q in queries]
+        self.assertEqual(b.appimage_catalog(queries[0]), expected[0])
+        with patch.object(Path, 'read_text', side_effect=AssertionError('full feed read')), \
+             patch.object(b.urllib.request, 'urlopen', side_effect=AssertionError('network')):
+            self.assertEqual([b.appimage_catalog(q) for q in queries], expected)
+            previews = b.local_matches('photo editors', ['appimage'])
+        self.assertEqual({i['name'] for i in previews}, {'Éditeur', 'Other'})
+        self.assertEqual(b.appimage_feed(), entries)
+        self.assertFalse(b.local_matches('photo editors', ['snap']))
+
+    def test_appimage_download_index_replacement_and_expiry(self):
+        with patch.object(b.urllib.request, 'urlopen') as fetch:
+            fetch.return_value.__enter__.return_value.read.return_value = b'{"items":[{"name":"Editor"}]}'
+            original = b.appimage_catalog('editor')
+            self.assertTrue(original)
+            self.assertTrue(b.local_matches('editor', ['appimage']))
+            self.assertEqual(fetch.call_count, 1)
+        index = b.cache_home() / 'appimage.sqlite'
+        index.write_bytes(b'incomplete')
+        self.assertFalse(b.local_matches('editor', ['appimage']))
+        self.assertEqual(b.appimage_catalog('editor'), original)
+        self.assertTrue(b.local_matches('editor', ['appimage']))
+        path = self.write_feed([dict(name='New App')])
+        self.assertFalse(b.local_matches('editor', ['appimage']))
+        self.assertFalse(b.appimage_catalog('editor'))
+        self.assertTrue(b.local_matches('new', ['appimage']))
+        past = time.time() - b.INDEX_MAX_AGE - 1
+        os.utime(path, (past, past))
+        self.assertFalse(b.local_matches('new', ['appimage']))
+        with patch.object(b.urllib.request, 'urlopen', side_effect=OSError('offline')):
+            with self.assertRaises(b.AppStoreError):
+                b.appimage_catalog('new')
+
+    def test_appimage_shortlist_does_not_limit_provider_or_drop_late_exact_matches(self):
+        self.write_feed([dict(name=f'App {n}') for n in range(700)] + [dict(name='App')])
+        items = b.appimage_catalog('app')
+        self.assertEqual(len(items), b.LIMIT)
+        self.assertEqual(items[0]['name'], 'App')
+        self.assertEqual(b.local_matches('app', ['appimage'])[0]['name'], 'App')
+        self.assertEqual(b.appimage_catalog('app')[0], items[0])
+
+    def test_snap_preview_reused_across_queries_and_replaced_by_live_data(self):
+        item = dict(source='snap', scope='system', id='example', name='Example', common_ids=['org.demo.App'],
+                    summary='Private web browser', installed=True, revision='10', channel='stable',
+                    tracking_channel='latest/stable', description='Tabbed windows', path='/private')
+        with patch.object(b, 'inventory_provider', return_value=[item]):
+            b.search_provider('snap', 'example')
+        self.assertTrue(b.local_matches('tabbed', ['snap']))
+        self.assertFalse(b.local_matches('example', ['appimage']))
+        ready = threading.Event()
+
+        def live(source, mode, query):
+            self.assertTrue(ready.wait(timeout=3))
+            return [dict(item, installed=False, revision='11', summary='Updated web browser')]
+
+        def show(event):
+            self.events.append(event)
+            ready.set()
+
+        request = dict(mode='search', source='snap', query='web browsers', progressive=True)
+        with patch.object(b, 'inventory_provider', side_effect=live), patch.object(b, 'emit', side_effect=show):
+            result = b.listing(request)
+        self.assertEqual(self.events[0]['completed'], 0)
+        preview = self.events[0]['result']['previews'][0]
+        self.assertEqual(set(preview), {'application_key', 'name', 'summary', 'icon', 'application_sources'})
+        self.assertEqual(preview['summary'], item['summary'])
+        self.assertEqual(preview['application_key'], result['items'][0]['application_key'])
+        self.assertFalse(result['items'][0]['installed'])
+        self.assertEqual(result['items'][0]['revision'], '11')
+        self.assertEqual(b.local_matches('example', ['snap'])[0]['summary'], 'Updated web browser')
+        self.assertNotIn(b'/private', b.snap_index_path('stable').read_bytes())
+
+    def test_failed_snap_refresh_never_returns_cached_install_actions(self):
+        item = dict(id='example', name='Example', channel='latest/stable', installed=True)
+        b.remember_snaps([item], 'stable')
+        ready = threading.Event()
+
+        def offline(*args):
+            self.assertTrue(ready.wait(timeout=3))
+            raise b.AppStoreError('offline')
+
+        with patch.object(b, 'inventory_provider', side_effect=offline), \
+             patch.object(b, 'emit', side_effect=lambda event: ready.set()):
+            result = b.listing(dict(mode='search', source='snap', query='example', progressive=True))
+        self.assertEqual(result['warnings'], ['snap: offline'])
+        self.assertFalse(result['items'])
+        self.assertNotIn('previews', result)
+
+    def test_snap_cache_bounds_release_and_fallback(self):
+        entries = [dict(id=f'demo-{i}', name=f'Demo {i}', channel='latest/stable') for i in range(4)]
+        with patch.object(b, 'SNAP_PREVIEW_LIMIT', 2):
+            b.remember_snaps(entries, 'stable')
+        self.assertEqual([i['id'] for i in b.local_matches('demo', ['snap'])], ['demo-2', 'demo-3'])
+        self.release.return_value = {'snap': 'beta'}
+        self.assertFalse(b.local_matches('demo', ['snap']))
+        b.remember_snaps([dict(entries[0], channel='latest/beta')], 'beta')
+        self.assertEqual(b.local_matches('demo', ['snap'])[0]['channel'], 'latest/beta')
+        with patch.object(b.time, 'time', return_value=time.time() + b.INDEX_MAX_AGE + 1):
+            self.assertFalse(b.local_matches('demo', ['snap']))
+        self.release.return_value = {}
+        b.snap_index_path('stable').write_bytes(b'incomplete')
+        self.assertFalse(b.local_matches('demo', ['snap']))
+        with patch.object(b, 'inventory_provider', return_value=entries):
+            self.assertEqual(len(b.search_provider('snap', 'demo')['items']), 4)
+        self.assertEqual(len(b.local_matches('demo', ['snap'])), 4)
+
+    def test_all_sources_share_one_preview_and_cache_failures_are_independent(self):
+        self.build()
+        self.write_feed([dict(name='Firefox')])
+        b.appimage_catalog('firefox')
+        b.remember_snaps([dict(id='firefox', name='Firefox', channel='latest/stable',
+                               common_ids=['org.mozilla.firefox'])], 'stable')
+        sources = {'deb', 'flatpak', 'snap', 'appimage'}
+        matches = b.local_matches('firefox', sources)
+        cards = b.pending_previews(matches, sources, [])
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]['application_sources'], 'Flatpak · Snap · AppImage')
+        live, _ = b.group_search_results([i for i in matches if i['source'] == 'appimage'])
+        self.assertFalse(b.pending_previews(matches, sources - {'appimage'}, live))
+        self.assertEqual(live[0]['application_sources'], 'AppImage')
+        b.index_path().write_bytes(b'broken')
+        self.assertEqual({m['source'] for m in b.local_matches('firefox', sources)}, {'snap', 'appimage'})
 
     def test_legacy_requests_do_not_touch_index(self):
         with patch.object(b, 'catalog_stamp', side_effect=AssertionError('cache access')), \

@@ -30,7 +30,7 @@ operations disabled, run `./build/cutefish-app-store --preview`.
 
 ```sh
 python3 scripts/package.py build/cutefish-app-store
-sudo apt install "./cutefish-app-store_0.11.1_$(dpkg --print-architecture).deb"
+sudo apt install "./cutefish-app-store_0.12.0_$(dpkg --print-architecture).deb"
 sudo apt update
 ```
 
@@ -88,13 +88,24 @@ stamp changes. The stamp includes APT source and catalog paths, Flatpak
 configuration, active metadata, architecture and the selected Flatpak release.
 A failed read or rebuild leaves live searches available.
 
-The preview covers Debian and Flatpak desktop apps with local AppStream
-metadata and an available package or exact app ref. It searches names, IDs,
-keywords, short summaries and categories. The backend shortlists up to 512
-candidates, prioritizes exact matches, and uses the normal ranking and grouping
-rules to preview up to 20 apps. Search queries are never saved in this index.
-Live results determine all source choices, installed state and actions, and
-include Snap, AppImage, technical packages and long-description matches.
+The Debian and Flatpak index covers desktop apps with local AppStream
+metadata and an available package or exact app ref. It shortlists up to 512
+candidates from names, IDs, keywords, summaries and categories. Exact matches
+take priority. Two other caches in the same directory refresh independently.
+
+- `appimage.sqlite` indexes the AppImageHub feed on its first search. The
+  backend matches the index to the current feed file and its 24-hour lifetime.
+  Previews use a shortlist. Final catalog searches score every candidate, and
+  app details still come from the full feed. If the index is unavailable, the
+  backend searches the feed directly.
+- `snap-<architecture>-<release>.sqlite` keeps up to 1,024 recently discovered
+  Snap listings per architecture and release for 24 hours. Every search still
+  queries snapd for current matches. Install reviews verify the requested
+  channel and revision with snapd.
+
+All four sources use the same ranking and grouping rules for up to 20 preview
+cards. The caches store no search queries. Only confirmed provider results
+supply source choices, installed state and actions.
 
 To check the protocol in a development VM, run the first command twice, then
 search. A warm hit should emit `discover_progress` before the final result.

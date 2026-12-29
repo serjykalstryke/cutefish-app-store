@@ -53,6 +53,34 @@ static void checkPaneSizes(ui::Window &window, ui::ImageView *preview)
     assert(details->geometry().width == 560);
 }
 
+static ui::Window *screenshotViewer(ui::Application &app, ui::Window &window)
+{
+    auto *viewer = app.windows().front();
+    if (viewer == &window)
+        viewer = app.windows().back();
+    viewer->grab();
+    auto *dialog = viewer->contentView();
+    assert(findLabel(dialog, "Second screenshot"));
+    auto *image = findView<ui::ImageView>(dialog, [](auto *) { return true; });
+    assert(image && image->geometry().height > 270);
+    return viewer;
+}
+
+static void checkScreenshotNavigation(ui::Window &viewer)
+{
+    auto *dialog = viewer.contentView();
+    ui::TestInput::setKeyboardFocus(viewer, true);
+    ui::TestInput::typeKey(viewer, ui::key::Left);
+    assert(findLabel(dialog, "First screenshot"));
+    assert(findLabel(dialog, "1 / 2"));
+    ui::TestInput::typeKey(viewer, ui::key::Right);
+    assert(findLabel(dialog, "Second screenshot"));
+    auto *next = findView<ui::Button>(dialog, [](auto *b) { return b->toolTip() == "Next screenshot"; });
+    click(viewer, next);
+    assert(findLabel(dialog, "First screenshot"));
+    ui::TestInput::typeKey(viewer, ui::key::Escape);
+}
+
 int main(int argc,char** argv) {
     isolatePreferences("native_details");
     bool live=argc>1 && std::string(argv[1])=="--live";
@@ -91,10 +119,46 @@ int main(int argc,char** argv) {
             assert(!findLabel(root,"Open"));assert(findLabel(root,"Available"));assert(findLabel(root,"Second screenshot")==nullptr);
             auto* next=findView<ui::Button>(root,[](auto* button){return button->toolTip()=="Next screenshot";});
             click(window,next);assert(findLabel(root,"2 / 2"));assert(findLabel(root,"Second screenshot"));
-            click(window,findLabel(root,"Enlarge…"));stage=3;
-        } else if(stage==3 && app.windows().size()>1){
-            bool found=false;for(auto* candidate:app.windows())if(candidate!=&window && findView<ui::ImageView>(candidate->contentView(),[](auto*){return true;}))found=true;
-            assert(found);std::cout<<"Native details, source switching, Open dispatch, gallery, global menu and sidebar passed.\n";app.quit();
+            auto *preview = findView<GalleryPreview>(root, [](auto *) { return true; });
+            assert(preview);
+            auto *button = findView<ScreenshotButton>(preview, [](auto *) { return true; });
+            assert(button && button->cursorShape() == ui::CursorShape::ZoomIn);
+            assert(!findLabel(root, "Enlarge…"));
+            click(window, preview);
+            stage = 3;
+        }
+        else if ((stage == 3 || stage == 5) && app.windows().size() == 2)
+        {
+            auto *viewer = screenshotViewer(app, window);
+            if (stage == 3)
+            {
+                checkScreenshotNavigation(*viewer);
+                stage = 4;
+            }
+            else
+            {
+                click(*viewer, findLabel(viewer->contentView(), "Close"));
+                stage = 6;
+            }
+        }
+        else if (stage == 4 && app.windows().size() == 1)
+        {
+            assert(findLabel(root, "Second screenshot"));
+            assert(findLabel(root, "Install"));
+            auto *button = findView<ScreenshotButton>(root, [](auto *) { return true; });
+            assert(button);
+            ui::TestInput::setKeyboardFocus(window, true);
+            button->setFocus(ui::FocusReason::Keyboard);
+            assert(button->hasVisibleFocus());
+            ui::TestInput::typeKey(window, ui::key::Space);
+            stage = 5;
+        }
+        else if (stage == 6 && app.windows().size() == 1)
+        {
+            assert(findLabel(root, "2 / 2"));
+            assert(search->text() == "example");
+            std::cout << "Native details, source switching, Open dispatch, screenshot viewer and navigation passed.\n";
+            app.quit();
         }
     };
     poll.start(100ms);return app.run();
