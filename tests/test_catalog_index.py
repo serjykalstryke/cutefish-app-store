@@ -1,0 +1,153 @@
+"""Local previews must never become authoritative source or package data."""
+import importlib.util
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    'backend', Path(__file__).parents[1] / 'backend/app_store_backend.py')
+b = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(b)
+
+
+class IndexTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.enterContext(patch.dict(os.environ, {
+            'XDG_CACHE_HOME': str(root / 'cache'), 'XDG_CONFIG_HOME': str(root),
+            'FLATPAK_USER_DIR': str(root / 'user'), 'FLATPAK_SYSTEM_DIR': str(root / 'system'),
+        }))
+        self.events = []
+        self.enterContext(patch.object(b, 'emit', side_effect=self.events.append))
+        self.enterContext(patch.object(b.shutil, 'which', return_value='/usr/bin/flatpak'))
+        self.enterContext(patch.object(b, 'flatpak_remote_catalog_releases', return_value={}))
+        self.release = self.enterContext(patch.object(b, 'catalog_releases', return_value={}))
+        self.deb = dict(name='Éditeur', keywords=['drawing'], summary='Paint',
+                        categories=['RasterGraphics'], desktop_app=True)
+        self.enterContext(patch.object(b, 'appstream', return_value={
+            'editor': self.deb, 'unavailable': dict(self.deb, name='Missing')}))
+        self.meta = {
+            ('org.mozilla.firefox', 'x86_64', branch, remote):
+                dict(name='Firefox', categories=['WebBrowser'], summary='Fast', desktop_app=True)
+            for branch, remote in [('stable', 'remote'), ('beta', 'remote'), ('stable', 'removed')]
+        }
+        self.enterContext(patch.object(b, 'flatpak_appstream', return_value=self.meta))
+        self.run = self.enterContext(patch.object(b, 'run', side_effect=self.command))
+
+    def command(self, args, **kwargs):
+        if '--default-arch' in args:
+            return 'x86_64'
+        if 'remote-ls' in args:
+            return ('org.mozilla.firefox\tx86_64\tstable\tremote\n'
+                    'org.mozilla.firefox\tx86_64\tbeta\tremote\n') if '--user' in args else ''
+        if 'pkgnames' in args:
+            return 'editor\n'
+        if args[:2] == ['apt-cache', 'search']:
+            return ''
+        self.fail(args)
+
+    def build(self):
+        result = b.discover_apps(progressive=True)
+        self.assertTrue(b.index_path().is_file())
+        self.events.clear()
+        return result
+
+    def test_warm_featured_precedes_live_refresh(self):
+        initial = self.build()
+        self.meta[('org.mozilla.firefox', 'x86_64', 'stable', 'remote')]['summary'] = 'New'
+        with patch.object(b, 'write_catalog_index', side_effect=AssertionError('warm rebuild')):
+            def refresh(*args, **kwargs):
+                self.assertEqual(self.events[0]['items'], b.featured_preview(initial['items']))
+                return self.command(*args, **kwargs)
+            self.run.side_effect = refresh
+            result = b.discover_apps(progressive=True)
+        self.assertEqual(result['items'][0]['summary'], 'New')
+
+    def test_new_query_uses_categories_keywords_unicode_and_exact_sources(self):
+        self.build()
+        with patch.object(b, 'run', side_effect=AssertionError('external command')):
+            for query in ('drawing', 'image editors', 'ÉD', 'dite'):
+                self.assertEqual([i['id'] for i in b.local_matches(query, ['deb'])], ['editor'])
+            self.assertFalse(b.local_matches('Missing', ['deb']))
+            self.assertFalse(b.local_matches('Firefox', ['deb', 'snap', 'appimage']))
+            matches = b.local_matches('web browsers', ['flatpak'])
+            self.assertEqual([(m['scope'], m['arch'], m['remote'], m['branch']) for m in matches],
+                             [('user', 'x86_64', 'remote', 'stable')])
+
+    def test_live_results_replace_preview_without_leaking_targets(self):
+        self.build()
+        request = dict(mode='search', query='firefox', source='flatpak', progressive=True)
+        def provider(source, query):
+            self.assertEqual(self.events[0]['completed'], 0)
+            preview = self.events[0]['result']
+            self.assertEqual(preview['items'], [])
+            self.assertEqual(preview['previews'][0]['name'], 'Firefox')
+            self.assertFalse({'id', 'source', 'installed', 'path'} & preview['previews'][0].keys())
+            return dict(items=[], warnings=['removed'])
+        with patch.object(b, 'search_provider', side_effect=provider):
+            self.assertEqual(b.listing(request), dict(items=[], warnings=['removed'], total=0, message=''))
+
+    def test_pending_cards_disappear_when_source_finishes_or_live_group_exists(self):
+        self.build()
+        matches = b.local_matches('firefox', ['flatpak'])
+        self.assertFalse(b.pending_previews(matches, {'deb'}, []))
+        live, _ = b.group_search_results(matches)
+        self.assertFalse(b.pending_previews(matches, {'flatpak'}, live))
+
+    def test_legacy_requests_do_not_touch_index(self):
+        with patch.object(b, 'catalog_stamp', side_effect=AssertionError('cache access')), \
+             patch.object(b, 'inventory_provider', return_value=[]):
+            b.discover_apps()
+            b.listing(dict(mode='search', source='deb', query='paint'))
+            b.listing(dict(mode='installed', progressive=True))
+        self.assertEqual(self.events, [])
+
+    def test_catalog_changes_and_release_preferences_invalidate(self):
+        self.build()
+        self.release.return_value = {'flatpak': 'beta'}
+        self.assertFalse(b.local_matches('firefox', ['flatpak']))
+        self.build()
+        self.assertEqual(b.local_matches('firefox', ['flatpak'])[0]['branch'], 'beta')
+        path = b.flatpak_root('user') / 'repo/config'
+        path.parent.mkdir(parents=True)
+        path.write_text('changed')
+        self.assertFalse(b.local_matches('firefox', ['flatpak']))
+
+    def test_invalid_expired_or_missing_database_falls_back_and_rebuilds(self):
+        self.assertFalse(b.local_matches('editor', ['deb']))
+        self.build()
+        path = b.index_path()
+        past = time.time() - b.INDEX_MAX_AGE - 1
+        os.utime(path, (past, past))
+        self.assertFalse(b.local_matches('editor', ['deb']))
+        path.write_bytes(b'broken')
+        self.assertFalse(b.local_matches('editor', ['deb']))
+        self.build()
+        self.assertTrue(b.local_matches('editor', ['deb']))
+
+    def test_failed_write_or_changed_catalog_never_replaces_reader_snapshot(self):
+        self.build()
+        path = b.index_path()
+        old = path.stat().st_ino
+        b.write_catalog_index('outdated', [], [], {})
+        self.assertEqual(old, path.stat().st_ino)
+        with patch.object(b, 'read_catalog_index', return_value=None), \
+             patch.object(b, 'write_catalog_index', side_effect=OSError):
+            self.assertEqual(b.discover_apps(progressive=True)['items'][0]['name'], 'Firefox')
+        self.assertEqual(old, path.stat().st_ino)
+
+    def test_failure_of_one_source_does_not_publish_partial_index(self):
+        with patch.object(b, 'discover_debian_candidates', return_value=([], ['offline'])):
+            result = b.discover_apps(progressive=True)
+        self.assertEqual(result['warnings'], ['offline'])
+        self.assertTrue(result['items'])
+        self.assertFalse(b.index_path().exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

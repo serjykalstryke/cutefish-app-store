@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import struct
@@ -1054,9 +1055,13 @@ def appstream():
             if PACKAGE.fullmatch(item["pkgname"])}
 
 
-def flatpak_appstream(scope, arch):
-    root = (Path(os.environ.get("FLATPAK_USER_DIR", data_home() / "flatpak")) if scope == "user"
+def flatpak_root(scope):
+    return (Path(os.environ.get("FLATPAK_USER_DIR", data_home() / "flatpak")) if scope == "user"
             else Path(os.environ.get("FLATPAK_SYSTEM_DIR", "/var/lib/flatpak")))
+
+
+def flatpak_appstream(scope, arch):
+    root = flatpak_root(scope)
     result = {}
 
     for directory in (root / "appstream").glob("*/" + arch + "/active"):
@@ -3615,6 +3620,12 @@ def listing(request):
     if mode == "search" and len(query) < 2:
         return {"items": [], "warnings": [], "message": "Type at least two characters to search your configured sources."}
 
+    pending = set(sources)
+    matches = local_matches(query, sources) if progressive else []
+    if matches:
+        emit(dict(event='search_progress', completed=0, providers=len(sources),
+                  result=dict(items=[], warnings=[], previews=pending_previews(matches, pending, []))))
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         futures = {executor.submit(search_provider, s, query) if mode == 'search' else executor.submit(inventory_provider, s, mode, query): s for s in sources}
 
@@ -3632,13 +3643,12 @@ def listing(request):
             completed += 1
 
             if progressive and completed < len(sources):
-                emit(dict(
-                    event="search_progress",
-                    completed=completed,
-                    providers=len(sources),
-                    result=search_snapshot(
-                        items, warnings, query, sources),
-                ))
+                pending.discard(source)
+                snapshot = search_snapshot(items, warnings, query, sources)
+                if matches:
+                    snapshot['previews'] = pending_previews(matches, pending, snapshot['items'])
+                emit(dict(event='search_progress', completed=completed,
+                          providers=len(sources), result=snapshot))
 
     if mode == "search":
         return search_snapshot(items, warnings, query, sources)
@@ -4238,8 +4248,168 @@ FEATURED_APPS = (
 )
 
 
+# The index contains presentation data only. Neither installation targets nor
+# installed state are accepted from it. Live providers always produce the final
+# result, including on a cache hit.
+PREVIEW_LIMIT = 20
+INDEX_MAX_BYTES = 64 * 1024 * 1024
+INDEX_MAX_AGE = 24 * 3600
+INDEX_ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error)
+FEATURE_FIELDS = ('feature_name', 'query', 'summary', 'icon', 'source', 'scope', 'remote')
+
+
+def catalog_stamp():
+    """Cheap local invalidation, including changes to Flatpak's active symlinks."""
+    paths = [Path(p) for p in (
+        '/etc/apt/sources.list', '/etc/apt/sources.list.d', '/var/lib/apt/lists',
+        '/var/lib/swcatalog/xml', '/var/cache/swcatalog/xml',
+        '/usr/share/swcatalog/xml', '/var/cache/app-info/xmls',
+    )]
+    paths.extend(sorted(paths[1].glob('*.list')))
+    paths.extend(sorted(paths[1].glob('*.sources')))
+    for scope in ('user', 'system'):
+        root = flatpak_root(scope)
+        paths.extend((root / 'repo/config', root / 'appstream'))
+        for active in sorted((root / 'appstream').glob('*/*/active')):
+            paths.extend((active, active / 'appstream.xml', active / 'appstream.xml.gz'))
+
+    state = [1, os.uname().machine, catalog_releases().get('flatpak', 'stable'),
+             shutil.which('flatpak'), FEATURED_APPS]
+    for path in paths:
+        try:
+            state.append(appstream_fingerprint(path))
+        except FileNotFoundError:
+            state.append(str(path))
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def index_path():
+    return cache_home() / 'catalog.sqlite'
+
+
+def featured_preview(items):
+    return [{key: item.get(key, '') for key in FEATURE_FIELDS} for item in items]
+
+
+def index_row(item):
+    entry = {key: item.get(key, '') for key in (
+        'source', 'id', 'scope', 'arch', 'remote', 'branch', 'app_id', 'name', 'summary', 'icon'
+    )}
+    for key in ('keywords', 'categories', 'desktop_ids', 'mediatypes'):
+        entry[key] = item.get(key, [])
+    title = search_text(entry['name'] + ' ' + entry['summary'])
+    terms = [title, entry['id'], entry['app_id'], *entry['keywords']]
+    # The substring filter must also admit category matches without a literal
+    # name match. search_score still decides eligibility and ordering.
+    categories = set(entry['categories'])
+    for aliases, kinds, _, phrases in SEARCH_CATEGORIES:
+        if categories.intersection(kinds) or any(phrase in title for phrase in phrases):
+            terms.extend(aliases)
+    return search_text(' '.join(terms)), json.dumps(entry, ensure_ascii=False)
+
+
 @profile_operation
-def discover_flatpak_candidates():
+def write_catalog_index(stamp, featured, flatpaks, debian):
+    """Build privately, then swap the complete database under existing readers."""
+    path = index_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    available = set(run(['apt-cache', 'pkgnames']).splitlines()) if debian else set()
+    packages = (dict(meta, source='deb', id=name, scope='system')
+                for name, meta in debian.items() if name in available)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.catalog-index-')
+    os.close(fd)
+    temp = Path(name)
+    try:
+        with contextlib.closing(sqlite3.connect(temp)) as db:
+            db.execute('PRAGMA journal_mode=OFF')
+            db.execute('PRAGMA page_size=4096')
+            db.execute(f'PRAGMA max_page_count={INDEX_MAX_BYTES // 4096}')
+            db.execute('CREATE TABLE catalog(stamp TEXT, featured TEXT)')
+            db.execute('INSERT INTO catalog VALUES (?, ?)', (stamp, json.dumps(featured)))
+            db.execute("CREATE VIRTUAL TABLE apps USING fts5("
+                       "terms, entry UNINDEXED, tokenize='trigram', detail=none)")
+            for records in (flatpaks, packages):
+                db.executemany('INSERT INTO apps VALUES (?, ?)', map(index_row, records))
+            db.commit()
+        if temp.stat().st_size <= INDEX_MAX_BYTES and stamp == catalog_stamp():
+            os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+@profile_operation
+def read_catalog_index(stamp, query=None, sources=()):
+    path = index_path().absolute()
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_size > INDEX_MAX_BYTES
+            or not 0 <= time.time() - info.st_mtime < INDEX_MAX_AGE):
+        return None
+
+    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
+        row = db.execute('SELECT featured FROM catalog WHERE stamp=?', (stamp,)).fetchone()
+        if not row:
+            return None
+        if query is None:
+            cards = json.loads(row[0])
+            allowed = {(title, query) for title, query, _, _ in FEATURED_APPS}
+            if (isinstance(cards, list) and len(cards) <= len(allowed)
+                    and all(isinstance(card, dict) and set(card) == set(FEATURE_FIELDS)
+                            and all(isinstance(v, str) for v in card.values())
+                            and (card['feature_name'], card['query']) in allowed
+                            and card['source'] in ('deb', 'flatpak') for card in cards)):
+                return cards
+            return None
+
+        words = search_text(query).split()
+        if not words:
+            return []
+        # FTS5 accelerates LIKE with trigrams, falling back to a scan for
+        # two-character terms. Normalization removes SQL wildcard characters.
+        pattern = '%' + max(words, key=len) + '%'
+        rows = db.execute('SELECT entry FROM apps WHERE terms LIKE ?', (pattern,))
+        matches = []
+        for (raw,) in rows:
+            item = json.loads(raw)
+            if (not isinstance(item, dict) or item.get('source') not in sources
+                    or not all(isinstance(item.get(k), str) for k in
+                               ('source', 'id', 'scope', 'arch', 'remote', 'branch',
+                                'app_id', 'name', 'summary', 'icon'))
+                    or not all(isinstance(item.get(k), list) and all(isinstance(v, str) for v in item[k])
+                               for k in ('keywords', 'categories', 'desktop_ids', 'mediatypes'))):
+                continue
+            matches.append(dict(item, desktop_app=True))
+        return ranked_search(matches, query, limit=PREVIEW_LIMIT * 3)
+
+
+def local_matches(query, sources):
+    indexed = set(sources).intersection(('deb', 'flatpak'))
+    if indexed:
+        try:
+            return read_catalog_index(catalog_stamp(), query, indexed) or []
+        except INDEX_ERRORS:
+            pass
+    return []
+
+
+def pending_previews(matches, pending, live):
+    """Keep still-pending apps visible as other providers finish."""
+    seen = {item['application_key'] for item in live}
+    grouped, _ = group_search_results([item for item in matches if item['source'] in pending], PREVIEW_LIMIT)
+    cards = []
+    for item in grouped:
+        key = item['application_key']
+        if key not in seen:
+            seen.add(key)
+            cards.append(dict(application_key=key, name=item['application_name'],
+                              summary=item['application_summary'], icon=item['application_icon'],
+                              application_sources=item['application_sources']))
+    return cards
+
+
+@profile_operation
+def discover_flatpak_candidates(index=None):
     candidates, warnings = [], []
 
     if shutil.which('flatpak'):
@@ -4247,6 +4417,7 @@ def discover_flatpak_candidates():
             arch = run(['flatpak', '--default-arch']).strip()
             wanted = {appid.casefold() for _, _, ids, _ in FEATURED_APPS for appid in ids}
 
+            release = catalog_releases().get('flatpak', 'stable')
             for scope in ('user', 'system'):
                 metadata = flatpak_appstream(scope, arch)
                 remote_releases = flatpak_remote_catalog_releases(scope)
@@ -4256,9 +4427,18 @@ def discover_flatpak_candidates():
 
                 for key, meta in metadata.items():
                     appid, ref_arch, branch, remote = key
-                    if key in refs and appid.casefold() in wanted and flatpak_catalog_release(dict(remote=remote, branch=branch, catalog_release=remote_releases.get(remote))) == catalog_releases().get('flatpak', 'stable'):
-                        candidates.append(dict(meta, source='flatpak', id=appid, scope=scope,
-                                               remote=remote, arch=ref_arch, branch=branch))
+                    featured = appid.casefold() in wanted
+                    if key not in refs or ref_arch != arch or (not featured and index is None):
+                        continue
+                    info = dict(remote=remote, branch=branch, catalog_release=remote_releases.get(remote))
+                    if flatpak_catalog_release(info) != release:
+                        continue
+                    item = dict(meta, source='flatpak', id=appid, scope=scope,
+                                remote=remote, arch=ref_arch, branch=branch)
+                    if featured:
+                        candidates.append(item)
+                    if index is not None:
+                        index.append(item)
         except AppStoreError as error:
             warnings.append('Flatpak: ' + str(error))
 
@@ -4266,7 +4446,7 @@ def discover_flatpak_candidates():
 
 
 @profile_operation
-def discover_debian_candidates():
+def discover_debian_candidates(index=None):
     candidates, warnings = [], []
 
     packages = sorted({name for _, _, _, names in FEATURED_APPS for name in names})
@@ -4275,6 +4455,8 @@ def discover_debian_candidates():
         pattern = '^(' + '|'.join(re.escape(name) for name in packages) + ')$'
         output = run(['apt-cache', 'search', '--names-only', '--', pattern], timeout=30)
         metadata = appstream()
+        if index is not None:
+            index.update(metadata)
 
         for line in output.splitlines():
             name, separator, summary = line.partition(' - ')
@@ -4290,10 +4472,22 @@ def discover_debian_candidates():
 
 
 @profile_operation
-def discover_apps():
+def discover_apps(progressive=False):
+    stamp = cached = None
+    if progressive:
+        try:
+            stamp = catalog_stamp()
+            cached = read_catalog_index(stamp)
+        except INDEX_ERRORS:
+            pass
+        if cached:
+            emit(dict(event='discover_progress', items=cached))
+
+    build = stamp is not None and cached is None
+    flatpaks, debian = [], {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        flatpak_future = pool.submit(discover_flatpak_candidates)
-        debian_future = pool.submit(discover_debian_candidates)
+        flatpak_future = pool.submit(discover_flatpak_candidates, flatpaks) if build else pool.submit(discover_flatpak_candidates)
+        debian_future = pool.submit(discover_debian_candidates, debian) if build else pool.submit(discover_debian_candidates)
 
         flatpak_items, flatpak_warnings = flatpak_future.result()
         debian_items, debian_warnings = debian_future.result()
@@ -4314,6 +4508,15 @@ def discover_apps():
         matches.sort(key=lambda i: (not bool(i.get('desktop_app')), i['source'], i.get('scope', ''), i.get('remote', ''), i['id']))
         result.append(dict(matches[0], feature_name=title, query=query))
 
+    if build and not warnings:
+        # Paint the first live cards before the one-time cost of indexing.
+        cards = featured_preview(result)
+        if cards:
+            emit(dict(event='discover_progress', items=cards))
+        try:
+            write_catalog_index(stamp, cards, flatpaks, debian)
+        except (*INDEX_ERRORS, AppStoreError):
+            pass
     return {'items': result, 'warnings': warnings}
 
 
@@ -4843,7 +5046,7 @@ def dispatch(request):
     if op == "launch":
         return launch_installed(request["target"])
     if op == "discover":
-        return discover_apps()
+        return discover_apps(progressive=request.get('progressive') is True)
     if op == "list":
         return listing(request)
     if op == "refresh_appimage_metadata":

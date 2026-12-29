@@ -18,6 +18,8 @@ jobs:
         run: |
           python3 tests/test_backend.py -v
           python3 tests/test_search.py -v
+          python3 tests/test_appstream_cache.py -v
+          python3 tests/test_catalog_index.py -v
           python3 tests/test_details.py -v
           python3 tests/test_discover.py -v
           python3 tests/test_debian_catalog.py -v
@@ -30,3 +32,34 @@ jobs:
         run: dbus-run-session -- python3 tests/test_packagekit_protocol.py -v
       - name: Private update indicator tests
         run: /usr/bin/python3 tests/test_update_indicator.py -v
+
+  catalog:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 10
+    steps:
+      - name: Install Cutefish build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -yqq --no-install-recommends curl ca-certificates git
+          curl -fsSL https://download.cutefish.org/debian/cutefish.asc -o /etc/apt/keyrings/cutefish.asc
+          echo '70f0426c43a1dc2333ee7795869c1b5b4e9a9a26f4bc2bc8772286af982aa02a  /etc/apt/keyrings/cutefish.asc' | sha256sum -c -
+          echo 'deb [signed-by=/etc/apt/keyrings/cutefish.asc] https://download.cutefish.org/debian trixie-nightly main' > /etc/apt/sources.list.d/cutefish.list
+          apt-get update -qq
+          apt-get install -yqq --no-install-recommends build-essential cmake python3 cutefish-toolkit pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libsystemd-dev
+      - uses: actions/checkout@v4
+      - name: Build and test the native catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DAPP_STORE_BUILD_NATIVE_TEST=ON
+          cmake --build build --parallel 2 --target cutefish-app-store cutefish-app-store-home-smoke cutefish-app-store-search-smoke
+          timeout 60s build/cutefish-app-store-home-smoke
+          search=build/cutefish-app-store-search-smoke
+          timeout 60s "$search"
+          APP_STORE_PROGRESSIVE_FIXTURE=1 timeout 60s "$search"
+          APP_STORE_DUPLICATE_FIXTURE=1 timeout 60s "$search"
+          APP_STORE_INDEX_FIXTURE=1 timeout 60s "$search"
