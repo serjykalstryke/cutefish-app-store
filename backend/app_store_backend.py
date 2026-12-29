@@ -1530,7 +1530,7 @@ def appimage_feed():
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.11.0"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.11.1"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
@@ -3804,7 +3804,7 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.11.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.11.1'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
@@ -4833,7 +4833,7 @@ def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
         raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.11.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.11.1'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:

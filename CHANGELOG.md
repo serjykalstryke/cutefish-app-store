@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1 — 2026-12-29
+
+- Widen the app info pane from 412 to 560 pixels at the default window size.
+  It adapts between 412 and 600 pixels as you resize the window.
+- Show larger screenshot previews while keeping search results visible.
+  You can switch apps without losing your place in the list.
+
 ## 0.11.0 — 2026-12-28
 
 - Show cached featured apps on repeat launches while Debian and Flatpak refresh.
