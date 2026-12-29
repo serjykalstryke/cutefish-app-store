@@ -63,7 +63,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.9.2"
+#define APP_STORE_VERSION "0.10.0"
 #endif
 
 static J branding()
@@ -1004,7 +1004,7 @@ class AppStore
                 m_page = "discover";
                 m_mode = "search";
             }
-            m_debounce.start(450ms);
+            m_debounce.start(250ms);
         };
 
         m_search->onAccepted = [this]
@@ -2214,8 +2214,25 @@ class AppStore
     {
         ++m_catalogGeneration;
         m_catalogBuffer.clear();
+        m_catalogSnapshot.clear();
 
         retireReadProcess(m_catalogProcess);
+    }
+
+    void applyCatalogSnapshot(const J &result)
+    {
+        const auto snapshot = J::object({
+            {"items", result["items"]},
+            {"warnings", result["warnings"]},
+            {"message", str(result, "message")}
+        }).serialize();
+
+        if (snapshot == m_catalogSnapshot)
+            return;
+
+        m_catalogSnapshot = snapshot;
+        cancelDetails();
+        populate(result, true);
     }
 
     void loadCatalogSearch(const J &data)
@@ -2263,8 +2280,7 @@ class AppStore
 
                         if (!snapshot["items"].toArray().empty())
                         {
-                            cancelDetails();
-                            populate(snapshot, true);
+                            applyCatalogSnapshot(snapshot);
                         }
                     });
             }
@@ -2295,8 +2311,7 @@ class AppStore
                         return;
                     }
 
-                    cancelDetails();
-                    populate(result, true);
+                    applyCatalogSnapshot(result);
                 });
         };
 
@@ -2318,11 +2333,7 @@ class AppStore
     void cancelDiscover()
     {
         ++m_discoverGeneration;
-        if (m_discoverProcess)
-        {
-            m_discoverProcess->onFinished = {};
-            m_discoverProcess.reset();
-        }
+        retireReadProcess(m_discoverProcess);
     }
 
     void loadDiscover()
@@ -3519,12 +3530,7 @@ class AppStore
         m_iconDebounce.stop();
         m_iconAttempted.clear();
 
-        if (m_iconProcess)
-        {
-            m_iconProcess->onStandardOutput = {};
-            m_iconProcess->onFinished = {};
-            m_iconProcess.reset();
-        }
+        retireReadProcess(m_iconProcess);
 
         m_iconBuffer.clear();
     }
@@ -4929,6 +4935,7 @@ class AppStore
     bool m_featuredLoaded = false;
     size_t m_featuredPage = 0;
     std::string m_catalogBuffer;
+    std::string m_catalogSnapshot;
     unsigned long m_catalogGeneration = 0;
     unsigned long m_discoverGeneration = 0;
     size_t m_selectedVariant = 0;

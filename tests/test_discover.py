@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import threading
 from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('backend',Path(__file__).parents[1]/'backend/app_store_backend.py')
@@ -49,6 +50,31 @@ class DiscoverTests(unittest.TestCase):
                 item=dict(id='org.example.App',name='Example',source='flatpak',categories=[category],desktop_app=True)
                 self.assertGreater(b.search_score(item,query),0)
                 self.assertEqual(b.search_score(dict(item,categories=[],description='Mentions '+query),query),0)
+
+
+    def test_discover_providers_execute_concurrently(self):
+        barrier = threading.Barrier(2)
+
+        def flatpak():
+            barrier.wait(timeout=5)
+            return [], ["flatpak: fixture warning"]
+
+        def debian():
+            barrier.wait(timeout=5)
+            return [], ["deb: fixture warning"]
+
+        with (
+            patch.object(b, "discover_flatpak_candidates", side_effect=flatpak),
+            patch.object(b, "discover_debian_candidates", side_effect=debian),
+        ):
+            result = b.discover_apps()
+
+        self.assertEqual(result["items"], [])
+        self.assertEqual(
+            result["warnings"],
+            ["flatpak: fixture warning", "deb: fixture warning"],
+        )
+
 
 class RenameMigrationTests(unittest.TestCase):
     package = 'cutefish-store'

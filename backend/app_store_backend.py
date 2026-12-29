@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import contextlib
+import functools
 import configparser
 import html
 from html.parser import HTMLParser
@@ -38,12 +39,56 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 LIMIT = 100
+APPSTREAM_CACHE_VERSION = 1
 ENV = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9]+)?\Z")
 APPID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 PK_NAME = "org.freedesktop.PackageKit"
 PK_ROOT = "/org/freedesktop/PackageKit"
 PK_IFACE = PK_NAME + ".Transaction"
+
+
+def profile_operation(function):
+    """Opt-in timing diagnostics, separate from the NDJSON protocol."""
+    @functools.wraps(function)
+    def wrapped(*args, **kwargs):
+        if os.environ.get("CUTEFISH_APP_STORE_PROFILE") != "1":
+            return function(*args, **kwargs)
+
+        started = time.perf_counter()
+        success = False
+        try:
+            result = function(*args, **kwargs)
+            success = True
+            return result
+        finally:
+            record = {
+                "operation": function.__name__,
+                "elapsed_ms": round(
+                    (time.perf_counter() - started) * 1000, 3
+                ),
+                "ok": success,
+                "pid": os.getpid(),
+            }
+
+            if function.__name__ == "search_provider" and args:
+                if args[0] in ("deb", "flatpak", "snap", "appimage"):
+                    record["provider"] = args[0]
+
+            if function.__name__ == "run" and args and args[0]:
+                record["executable"] = os.path.basename(args[0][0])
+
+            try:
+                print(
+                    "APP_STORE_PROFILE " + json.dumps(record),
+                    file=sys.stderr,
+                    flush=True,
+                )
+            except (OSError, ValueError):
+                pass
+
+    return wrapped
+
 
 def pk_info(info):
     # Resolve against the installed library: PackageKit 2 changed enum ordinals.
@@ -73,6 +118,7 @@ def emit(value):
 def progress(text, percent=None):
     emit({"event": "progress", "message": text, "percent": percent})
 
+@profile_operation
 def run(args, timeout=45):
     try:
         p = subprocess.run(args, capture_output=True, text=True, env=ENV,
@@ -654,11 +700,7 @@ def component_artwork(node, path):
     for icon in node.findall("icon"):
         name = icon.text or ""
         if icon.get("type") == "cached" and PurePosixPath(name).name == name:
-            for resolution in ("128x128", "64x64", "48x48"):
-                candidate = path.parent / "icons" / resolution / name
-                if candidate.is_file():
-                    result["icon"] = str(candidate)
-                    break
+            result.setdefault("_cached_icon_names", []).append(name)
 
         if icon.get("type") == "remote" and name.startswith("https://"):
             result["icon_url"] = name
@@ -682,9 +724,10 @@ def component_artwork(node, path):
     return result
 
 
-def appstream_components(paths):
+def parse_appstream_components(paths):
     """Read desktop application metadata only. Never load add-ons as apps."""
     result = []
+    complete = True
 
     for path in sorted(set(paths)):
         try:
@@ -717,8 +760,205 @@ def appstream_components(paths):
                             icon=next((e.text for e in node.findall("icon") if e.get("type") == "stock" and e.text), "application-x-executable")))
                         result[-1].update(component_artwork(node, path))
                     node.clear()
-        except (OSError, ET.ParseError):
+        except (OSError, ET.ParseError, EOFError):
+            complete = False
             continue
+
+    return result, complete
+
+
+def appstream_fingerprint(path):
+    resolved = path.resolve(strict=True)
+    info = resolved.stat()
+    return [
+        str(resolved),
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    ]
+
+
+def appstream_cache_path(path):
+    key = hashlib.sha256(
+        os.fsencode(path.absolute())
+    ).hexdigest()
+    return cache_home() / "appstream" / (key + ".json")
+
+
+def resolve_appstream_artwork(item, path):
+    names = item.pop("_cached_icon_names", [])
+    for name in names:
+        if not name or PurePosixPath(name).name != name:
+            continue
+        for resolution in ("128x128", "64x64", "48x48"):
+            candidate = path.parent / "icons" / resolution / name
+            if candidate.is_file():
+                item["icon"] = str(candidate)
+                break
+    return item
+
+
+APPSTREAM_CACHE_MAX_BYTES = 128 * 1024 * 1024
+
+APPSTREAM_CACHE_TOTAL_BYTES = 256 * 1024 * 1024
+APPSTREAM_CACHE_MAX_AGE = 30 * 86400
+
+
+def touch_appstream_cache(path):
+    """Record cache usage without following symbolic links."""
+    try:
+        os.utime(path, None, follow_symlinks=False)
+    except OSError:
+        pass
+
+
+def prune_appstream_cache(directory):
+    """Best-effort cleanup of disposable AppStream cache records."""
+    entries = []
+    now = time.time()
+
+    try:
+        paths = list(directory.iterdir())
+    except OSError:
+        return
+
+    for path in paths:
+        if not re.fullmatch(r"[0-9a-f]{64}[.]json", path.name):
+            continue
+
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            entries.append((info.st_mtime, info.st_size, path))
+        except OSError:
+            continue
+
+    total = sum(size for _, size, _ in entries)
+
+    for modified, size, path in sorted(entries):
+        expired = now - modified > APPSTREAM_CACHE_MAX_AGE
+
+        if not expired and total <= APPSTREAM_CACHE_TOTAL_BYTES:
+            continue
+
+        try:
+            path.unlink()
+            total -= size
+        except OSError:
+            continue
+
+
+
+def read_appstream_cache(path):
+    """Read only bounded, regular cache files without following symlinks."""
+    fd = os.open(
+        path,
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+    )
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("Not a regular cache file")
+        if info.st_size > APPSTREAM_CACHE_MAX_BYTES:
+            raise ValueError("Cache exceeds size limit")
+        data = stream.read(APPSTREAM_CACHE_MAX_BYTES + 1)
+        if len(data) > APPSTREAM_CACHE_MAX_BYTES:
+            raise ValueError("Cache exceeds size limit")
+        return json.loads(data.decode("utf-8"))
+
+
+def valid_appstream_cache_item(item):
+    if not isinstance(item, dict):
+        return False
+
+    required = (
+        "name", "summary", "description", "app_id",
+        "publisher", "license", "homepage", "pkgname",
+        "flatpak_ref", "version", "icon",
+    )
+    if not all(isinstance(item.get(key), str) for key in required):
+        return False
+
+    for key in (
+        "desktop_ids", "categories", "keywords",
+        "mediatypes", "_cached_icon_names",
+    ):
+        values = item.get(key, [])
+        if not isinstance(values, list):
+            return False
+        if not all(isinstance(value, str) for value in values):
+            return False
+
+    if item.get("desktop_app") is not True:
+        return False
+
+    if "icon_url" in item and not isinstance(item["icon_url"], str):
+        return False
+
+    screenshots = item.get("screenshot_urls", [])
+    return isinstance(screenshots, list) and all(
+        isinstance(shot, dict)
+        and isinstance(shot.get("url"), str)
+        and isinstance(shot.get("caption"), str)
+        for shot in screenshots
+    )
+
+
+@profile_operation
+def cached_appstream_components(path):
+    fingerprint = None
+    cache = appstream_cache_path(path)
+
+    try:
+        fingerprint = appstream_fingerprint(path)
+        record = read_appstream_cache(cache)
+        if (
+            isinstance(record, dict)
+            and record.get("version") == APPSTREAM_CACHE_VERSION
+            and record.get("fingerprint") == fingerprint
+            and isinstance(record.get("items"), list)
+            and all(
+                valid_appstream_cache_item(item)
+                for item in record["items"]
+            )
+            and appstream_fingerprint(path) == fingerprint
+        ):
+            touch_appstream_cache(cache)
+            return record["items"]
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+    items, complete = parse_appstream_components([path])
+
+    if complete and fingerprint is not None:
+        try:
+            if appstream_fingerprint(path) == fingerprint:
+                record = json.dumps({
+                    "version": APPSTREAM_CACHE_VERSION,
+                    "fingerprint": fingerprint,
+                    "items": items,
+                }, ensure_ascii=False, separators=(",", ":"))
+
+                if len(record.encode("utf-8")) <= APPSTREAM_CACHE_MAX_BYTES:
+                    atomic_file(cache, record)
+                    prune_appstream_cache(cache.parent)
+        except (OSError, ValueError, RuntimeError):
+            pass
+
+    return items
+
+
+@profile_operation
+def appstream_components(paths):
+    """Read desktop metadata with persistent, disposable caching."""
+    result = []
+
+    for path in sorted(set(paths)):
+        for item in cached_appstream_components(path):
+            result.append(resolve_appstream_artwork(item, path))
 
     return result
 
@@ -840,9 +1080,37 @@ def deb_search(query):
         return []
 
     # Search summaries as well as names; escape each literal term for APT's regex.
-    out = run(["apt-cache", "search", "--"] + [re.escape(w) for w in search_lookup(query).split()], timeout=30)
-    installed = {x["id"].split(":")[0]: x for x in dpkg_installed()}
-    metadata = appstream()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        search_future = pool.submit(
+            run,
+            ["apt-cache", "search", "--"] +
+            [re.escape(w) for w in search_lookup(query).split()],
+            timeout=30
+        )
+        installed_future = pool.submit(dpkg_installed)
+        metadata_future = pool.submit(appstream)
+
+        metadata = metadata_future.result()
+
+        matches = {
+            pkg for pkg, meta in metadata.items()
+            if search_score(dict(meta, id=pkg), query)
+        }
+
+        available_future = (
+            pool.submit(run, ["apt-cache", "pkgnames"])
+            if matches else None
+        )
+
+        out = search_future.result()
+        installed = {
+            x["id"].split(":")[0]: x
+            for x in installed_future.result()
+        }
+        available = (
+            set(available_future.result().splitlines())
+            if available_future is not None else set()
+        )
     candidates = {}
 
     for line in out.splitlines():
@@ -853,10 +1121,11 @@ def deb_search(query):
 
     # Category/name/keyword matches need not occur in a Debian package name or
     # its short summary. Join them to packages actually offered by this system.
-    matches = {pkg for pkg, meta in metadata.items() if search_score(dict(meta, id=pkg), query)}
     if matches:
-        available = set(run(["apt-cache", "pkgnames"]).splitlines())
-        candidates.update({pkg: metadata[pkg]["summary"] for pkg in matches & available})
+        candidates.update({
+            pkg: metadata[pkg]["summary"]
+            for pkg in matches & available
+        })
 
     items = []
     for name, summary in candidates.items():
@@ -1129,6 +1398,11 @@ def flatpak_items(query=None, updates=False):
     if not shutil.which("flatpak"):
         raise AppStoreError("Flatpak is not installed. Install flatpak and configure a remote such as Flathub.")
 
+    search_arch = (
+        run(["flatpak", "--default-arch"]).strip()
+        if query is not None else ""
+    )
+
     items = []
     for scope in ("user", "system"):
         if query is not None:
@@ -1138,21 +1412,42 @@ def flatpak_items(query=None, updates=False):
         else:
             args = ["list", "--app", "--columns=application,name,description,version,branch,origin,arch"]
 
-        out = run(["flatpak", "--" + scope] + args, timeout=90)
         installed = set()
         native_arch = ""
         metadata = {}
         scope_items = {}
 
         if query is not None:
-            native_arch = run(["flatpak", "--default-arch"]).strip()
-            installed = {tuple(line.split("\t")) for line in run(["flatpak", "--" + scope, "list", "--app", "--columns=application,branch,origin,arch"]).splitlines()}
-            # Search includes add-ons and runtimes, which cannot be installed as
-            # app/ refs. Keep only exact application refs advertised by a remote.
-            app_refs = {tuple(line.split("\t")) for line in run([
-                "flatpak", "--" + scope, "remote-ls", "--app", "--cached",
-                "--columns=application,arch,branch,origin"]).splitlines()}
-            metadata = flatpak_appstream(scope, native_arch)
+            native_arch = search_arch
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                search_future = pool.submit(
+                    run, ["flatpak", "--" + scope] + args, timeout=90
+                )
+                installed_future = pool.submit(run, [
+                    "flatpak", "--" + scope, "list", "--app",
+                    "--columns=application,branch,origin,arch"
+                ])
+                available_future = pool.submit(run, [
+                    "flatpak", "--" + scope, "remote-ls", "--app", "--cached",
+                    "--columns=application,arch,branch,origin"
+                ])
+                metadata_future = pool.submit(
+                    flatpak_appstream, scope, native_arch
+                )
+
+                out = search_future.result()
+                installed = {
+                    tuple(line.split("\t"))
+                    for line in installed_future.result().splitlines()
+                }
+                app_refs = {
+                    tuple(line.split("\t"))
+                    for line in available_future.result().splitlines()
+                }
+                metadata = metadata_future.result()
+        else:
+            out = run(["flatpak", "--" + scope] + args, timeout=90)
 
         for line in out.splitlines():
             cols = line.split("\t")
@@ -1230,7 +1525,7 @@ def appimage_feed():
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.9.2"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.10.0"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
@@ -3233,6 +3528,7 @@ def cached_snap_channels(ident):
     return result
 
 
+@profile_operation
 def search_provider(source, query):
     release = catalog_releases().get(source, 'stable')
     items = inventory_provider(source, 'search', query)
@@ -3282,6 +3578,7 @@ def search_provider(source, query):
     return dict(items=items, warnings=warnings)
 
 
+@profile_operation
 def search_snapshot(items, warnings, query, sources):
     ranked = ranked_search(
         list(items), query, limit=300 * len(sources))
@@ -3297,6 +3594,7 @@ def search_snapshot(items, warnings, query, sources):
     )
 
 
+@profile_operation
 def listing(request):
     mode = request.get("mode", "installed")
     if mode not in ("search", "installed", "updates"):
@@ -3495,7 +3793,7 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.9.2'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.10.0'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
@@ -3602,6 +3900,7 @@ def load_catalog_icon(key):
         return stale
 
 
+@profile_operation
 def list_icons(request):
     keys = request.get('keys')
     if (not isinstance(keys, list) or len(keys) > 16 or
@@ -3788,6 +4087,7 @@ def launch_installed(target):
     return {'message': 'Launch requested.'}
 
 
+@profile_operation
 def app_details(target, artwork=True):
     validate_target(target)
     item = dict(target)
@@ -3938,7 +4238,8 @@ FEATURED_APPS = (
 )
 
 
-def discover_apps():
+@profile_operation
+def discover_flatpak_candidates():
     candidates, warnings = [], []
 
     if shutil.which('flatpak'):
@@ -3961,6 +4262,13 @@ def discover_apps():
         except AppStoreError as error:
             warnings.append('Flatpak: ' + str(error))
 
+    return candidates, warnings
+
+
+@profile_operation
+def discover_debian_candidates():
+    candidates, warnings = [], []
+
     packages = sorted({name for _, _, _, names in FEATURED_APPS for name in names})
 
     try:
@@ -3977,6 +4285,21 @@ def discover_apps():
                 candidates.append(item)
     except AppStoreError as error:
         warnings.append('Debian: ' + str(error))
+
+    return candidates, warnings
+
+
+@profile_operation
+def discover_apps():
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        flatpak_future = pool.submit(discover_flatpak_candidates)
+        debian_future = pool.submit(discover_debian_candidates)
+
+        flatpak_items, flatpak_warnings = flatpak_future.result()
+        debian_items, debian_warnings = debian_future.result()
+
+    candidates = flatpak_items + debian_items
+    warnings = flatpak_warnings + debian_warnings
 
     result = []
     for title, query, appids, packages in FEATURED_APPS:
@@ -3997,6 +4320,7 @@ def discover_apps():
 _MIGRATING = set()
 
 
+@profile_operation
 def migrate_legacy_library():
     """Move validated Store imports and retarget only its generated launchers.
 
@@ -4286,7 +4610,7 @@ def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
         raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.9.2'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.10.0'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:
@@ -4463,6 +4787,7 @@ def apply_source(approved):
         return dict(message='Software source changes completed.')
 
 
+@profile_operation
 def dispatch(request):
     op = request.get("op")
 

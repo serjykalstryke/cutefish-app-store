@@ -20,7 +20,21 @@ def check_runtime(binary):
  output=runtime.stdout+runtime.stderr
  if runtime.returncode or 'not found' in output or 'undefined symbol:' in output:
   raise SystemExit('Packaging refused: runtime dependencies do not resolve against the installed system libraries. Rebuild against the current Cutefish toolkit.\n'+output.strip())
+ # Packaged paths must match the executable's compiled paths.
+ paths = (
+  b'/usr/libexec/cutefish-app-store/app_store_backend.py',
+  b'/usr/share/cutefish-app-store/branding.json',
+ )
+ contents = binary.read_bytes()
+ for expected in paths:
+  if expected + b'\x00' not in contents:
+   raise SystemExit(
+    'Packaging refused: incorrect compiled installation path. '
+    'Expected ' + expected.decode() +
+    '. Reconfigure with -DCMAKE_INSTALL_PREFIX=/usr.'
+   )
  print('Runtime dependencies verified.')
+ print('Compiled installation paths verified.')
 
 
 parser=argparse.ArgumentParser()
@@ -43,7 +57,7 @@ if args.check_only:raise SystemExit(0)
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
- args.output = Path('cutefish-app-store_0.9.2_' + arch + '.deb')
+ args.output = Path('cutefish-app-store_0.10.0_' + arch + '.deb')
 
 with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  root=Path(temp)
@@ -70,10 +84,10 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  (root/'DEBIAN').mkdir()
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
-Version: 0.9.2
+Version: 0.10.0
 Architecture: {arch}
 Maintainer: App Store contributors
-Provides: cutefish-app-center (= 0.9.2)
+Provides: cutefish-app-center (= 0.10.0)
 Replaces: cutefish-app-center, cutefish-store
 Conflicts: cutefish-app-center, cutefish-store
 Section: admin

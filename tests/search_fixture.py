@@ -19,6 +19,18 @@ if os.environ.get('APP_STORE_SETTINGS_FIXTURE'):
     for item in records:item['installed']=False
 if r['op']=='discover':result=dict(items=[],warnings=[])
 elif r['op']=='list':
+    if os.environ.get('APP_STORE_DUPLICATE_FIXTURE') and r.get('progressive'):
+        items,total=b.group_search_results(records)
+        snapshot=dict(items=items,warnings=[],total=total)
+        for completed in (1,2):
+            print(json.dumps(dict(
+                event='search_progress',
+                completed=completed,
+                providers=4,
+                result=snapshot,
+            )),flush=True)
+            time.sleep(.5)
+        (root/'duplicate-complete').write_text('complete')
     if os.environ.get('APP_STORE_PROGRESSIVE_FIXTURE') and r.get('progressive'):
         items,total=b.group_search_results(records[:1]+records[-1:])
         print(json.dumps(dict(
@@ -30,6 +42,10 @@ elif r['op']=='list':
         time.sleep(3)
     items,total=b.group_search_results(records);result=dict(items=items,warnings=[],total=total)
 elif r['op']=='details':
+    if os.environ.get('APP_STORE_DUPLICATE_FIXTURE'):
+        with (root/'detail-requests.log').open('a') as log:
+            print(r['target']['id'],file=log,flush=True)
+        time.sleep(2)
     item=dict(r['target'])
     if item['source']=='flatpak':time.sleep(.25)
     item.update(details_loaded=True,publisher=item['source']+' Publisher',description='Source-specific details',version='2.0',can_open=item['installed'],screenshots=[])

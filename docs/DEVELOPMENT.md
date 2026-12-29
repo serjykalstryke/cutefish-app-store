@@ -30,7 +30,7 @@ operations disabled, run `./build/cutefish-app-store --preview`.
 
 ```sh
 python3 scripts/package.py build/cutefish-app-store
-sudo apt install "./cutefish-app-store_0.9.2_$(dpkg --print-architecture).deb"
+sudo apt install "./cutefish-app-store_0.10.0_$(dpkg --print-architecture).deb"
 sudo apt update
 ```
 
