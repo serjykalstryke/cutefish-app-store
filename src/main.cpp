@@ -63,7 +63,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.10.0"
+#define APP_STORE_VERSION "0.11.0"
 #endif
 
 static J branding()
@@ -779,25 +779,33 @@ class FeaturedCard : public ui::Button
         heading->setSpacing(12);
         size(heading, -1, 48, true);
 
-        auto *icon = heading->addChild<ui::IconImage>(str(item, "icon"), 48);
-        icon->setFallbackName("application-x-executable");
-        size(icon, 48, 48);
+        m_icon = heading->addChild<ui::IconImage>(str(item, "icon"), 48);
+        m_icon->setFallbackName("application-x-executable");
+        size(m_icon, 48, 48);
 
         auto *name = label(heading, str(item, "feature_name"), 17, 650, true);
         name->setMaximumLineCount(2);
         size(name, -1, -1, true);
 
-        auto *summary = label(m_content, str(item, "summary"), 12, 400, true);
-        summary->setMaximumLineCount(2);
+        m_summary = label(m_content, str(item, "summary"), 12, 400, true);
+        m_summary->setMaximumLineCount(2);
         m_content->addStretch();
 
-        auto *source = label(m_content, sourceName(item), 10);
-        source->setColor(ui::ColorId::DisabledText);
+        m_source = label(m_content, sourceName(item), 10);
+        m_source->setColor(ui::ColorId::DisabledText);
 
         auto *action = label(m_content, "View details →", 12, 600);
         action->setColor(ui::Theme::current().highlight);
         setToolTip(str(item, "summary"));
         size(this, -1, 204, true);
+    }
+
+    void refreshMetadata(const J &item)
+    {
+        m_icon->setName(str(item, "icon"));
+        m_summary->setText(str(item, "summary"));
+        m_source->setText(sourceName(item));
+        setToolTip(str(item, "summary"));
     }
 
   protected:
@@ -834,6 +842,8 @@ class FeaturedCard : public ui::Button
 
   private:
     ui::Column *m_content;
+    ui::IconImage *m_icon;
+    ui::Label *m_summary, *m_source;
     bool m_hot = false;
 };
 
@@ -1511,7 +1521,9 @@ class AppStore
         m_variants.clear();
         m_groups.clear();
         m_rows.clear();
+        m_previewRows.clear();
         m_selectedVariant = 0;
+        m_featuredCards.clear();
         m_dropZone = nullptr;
 
         m_detail->setContent<ui::Column>();
@@ -2215,6 +2227,7 @@ class AppStore
         ++m_catalogGeneration;
         m_catalogBuffer.clear();
         m_catalogSnapshot.clear();
+        m_pendingApplication.clear();
 
         retireReadProcess(m_catalogProcess);
     }
@@ -2223,6 +2236,8 @@ class AppStore
     {
         const auto snapshot = J::object({
             {"items", result["items"]},
+            {"previews", result["previews"].toArray()},
+            {"waiting", m_catalogProcess && result["items"].toArray().empty()},
             {"warnings", result["warnings"]},
             {"message", str(result, "message")}
         }).serialize();
@@ -2278,7 +2293,7 @@ class AppStore
                             m_page != "discover" || m_busy)
                             return;
 
-                        if (!snapshot["items"].toArray().empty())
+                        if (!snapshot["items"].toArray().empty() || !snapshot["previews"].isNull())
                         {
                             applyCatalogSnapshot(snapshot);
                         }
@@ -2306,8 +2321,9 @@ class AppStore
 
                     if (!result["ok"].toBool())
                     {
-                        m_status->setText(
-                            "Could not complete the search.");
+                        if (!m_previewRows.empty())
+                            applyCatalogSnapshot(J::object({{"items", J::Array{}}, {"warnings", J::Array{}}}));
+                        m_status->setText("Could not complete the search.");
                         return;
                     }
 
@@ -2333,7 +2349,31 @@ class AppStore
     void cancelDiscover()
     {
         ++m_discoverGeneration;
+        m_discoverBuffer.clear();
         retireReadProcess(m_discoverProcess);
+    }
+
+    void updateFeatured(J::Array items)
+    {
+        const bool visible = m_page == "discover" && m_search->text().size() < 2 && !m_busy;
+        // Only rebuild the carousel if the card actions or page count changed.
+        // On a metadata refresh preserve focus, scroll position and the page.
+        bool rebuild = items.empty() || items.size() != m_featured.size();
+        for (size_t i = 0; !rebuild && i < items.size(); ++i)
+            rebuild = str(items[i], "query") != str(m_featured[i], "query") ||
+                      str(items[i], "feature_name") != str(m_featured[i], "feature_name");
+
+        if (visible && !rebuild)
+        {
+            for (const auto &[i, card] : m_featuredCards)
+                if (str(items[i], "summary") != str(m_featured[i], "summary") ||
+                    str(items[i], "icon") != str(m_featured[i], "icon") ||
+                    sourceName(items[i]) != sourceName(m_featured[i]))
+                    card->refreshMetadata(items[i]);
+        }
+        m_featured = std::move(items);
+        if (visible && rebuild)
+            landing();
     }
 
     void loadDiscover()
@@ -2343,7 +2383,28 @@ class AppStore
 
         const auto generation = ++m_discoverGeneration;
         m_discoverProcess = std::make_unique<base::Process>(&m_app.loop());
-        m_discoverProcess->setStandardInput(J::object({{"op", "discover"}}).serialize() + "\n");
+        m_discoverBuffer.clear();
+        m_discoverProcess->setStandardInput(J::object({{"op", "discover"}, {"progressive", true}}).serialize() + "\n");
+        m_discoverProcess->onStandardOutput = [this, generation](std::string_view bytes)
+        {
+            if (generation != m_discoverGeneration)
+                return;
+            m_discoverBuffer.append(bytes);
+            size_t end;
+            while ((end = m_discoverBuffer.find('\n')) != std::string::npos)
+            {
+                auto event = J::parse(m_discoverBuffer.substr(0, end));
+                m_discoverBuffer.erase(0, end + 1);
+                if (!event || str(*event, "event") != "discover_progress")
+                    continue;
+
+                m_app.loop().post([this, generation, items = (*event)["items"].toArray()]
+                {
+                    if (generation == m_discoverGeneration && m_discoverProcess)
+                        updateFeatured(items);
+                });
+            }
+        };
 
         m_discoverProcess->onFinished = [this, generation](int, bool)
         {
@@ -2357,24 +2418,12 @@ class AppStore
                     m_discoverProcess.reset();
                     m_featuredLoaded = true;
 
-                    size_t pos = 0;
-                    while (pos < output.size())
-                    {
-                        auto end = output.find('\n', pos);
-
-                        if (end == std::string::npos)
-                            end = output.size();
-
-                        auto result = J::parse(output.substr(pos, end - pos));
-
-                        if (result && str(*result, "event") == "result" && (*result)["ok"].toBool())
-                            m_featured = (*result)["items"].toArray();
-
-                        pos = end + 1;
-                    }
-
-                    if (m_page == "discover" && m_search->text().size() < 2 && !m_busy)
-                        landing();
+                    m_discoverBuffer.clear();
+                    const auto result = backendResult(output);
+                    if (result["ok"].toBool())
+                        updateFeatured(result["items"].toArray());
+                    else
+                        updateFeatured({});
                 });
         };
 
@@ -2452,6 +2501,7 @@ class AppStore
             for (size_t i = start; i < std::min(start + 3, m_featured.size()); i++)
             {
                 auto *card = cards->addChild<FeaturedCard>(m_featured[i]);
+                m_featuredCards.emplace(i, card);
                 const auto query = str(m_featured[i], "query"), title = str(m_featured[i], "feature_name");
                 card->onClicked = [this, query, title]
                 { m_app.loop().post([this, query, title] { searchFor(query, title); }); };
@@ -3362,6 +3412,25 @@ class AppStore
         return str(item, "source") + ":" + str(item, "id");
     }
 
+    void showSearchPreview(const J &item, bool userSelected = true)
+    {
+        // Preview cards never enter the actionable variants or details backend.
+        cancelDetails();
+        m_variants.clear();
+        m_activeApplication.clear();
+        const auto key = str(item, "application_key");
+        m_pendingApplication = userSelected ? key : std::string{};
+        for (const auto &[id, row] : m_previewRows)
+            row->selected(id == key);
+        for (auto *row : m_rows)
+            row->selected(false);
+        m_detail->setVisible(true);
+        auto *panel = m_detail->setContent<Panel>();
+        label(panel, str(item, "name"), 20, 650, true);
+        label(panel, str(item, "summary"), 13, 400, true);
+        label(panel, "Checking availability…", 12, 500, true);
+    }
+
     void populate(const J &result, bool preserveSelection = false)
     {
         cancelIcons();
@@ -3418,17 +3487,23 @@ class AppStore
                 m_groups[keys[key]].push_back(item);
         }
 
+        m_featuredCards.clear();
+        m_previewRows.clear();
+        const auto previews = result["previews"].toArray();
+        const bool searching = m_page == "discover" && m_catalogProcess && m_groups.empty();
         auto *col = m_list->setContent<ui::Column>();
         col->setSpacing(7);
-        if (m_groups.empty())
+        if (m_groups.empty() && previews.empty())
         {
             auto *empty = col->addChild<Panel>();
             label(empty,
+                  searching ? "Searching software sources…" :
                   m_page == "installed" ? (m_updateFilter->currentIndex() == 1 ? "No updates in this view"
                                                                                : "No applications in this view")
                                         : "No results",
                   21, 650, true);
-            label(empty, "Check the source messages below, or try another search.", 13, 400, true);
+            if (!searching)
+                label(empty, "Check the source messages below, or try another search.", 13, 400, true);
             detailEmpty();
             m_detail->setVisible(false);
         }
@@ -3466,8 +3541,12 @@ class AppStore
                 }
             }
 
-            if (!priorApplication.empty() &&
-                groupKey(m_groups[i][0]) == priorApplication)
+            if (!m_pendingApplication.empty() && groupKey(m_groups[i][0]) == m_pendingApplication)
+            {
+                selected = i;
+                m_pendingApplication.clear();
+            }
+            else if (!priorApplication.empty() && groupKey(m_groups[i][0]) == priorApplication)
                 selected = i;
 
             auto presentation = m_groups[i][0];
@@ -3491,6 +3570,29 @@ class AppStore
             m_rows.push_back(row);
         }
 
+        bool waiting = false;
+        if (!previews.empty())
+        {
+            label(col, "Checking availability…", 13, 550);
+            for (const auto &item : previews)
+            {
+                auto *row = col->addChild<AppRow>(item);
+                m_previewRows.emplace(str(item, "application_key"), row);
+                row->onClicked = [this, item, generation = m_catalogGeneration]
+                {
+                    if (generation == m_catalogGeneration)
+                        showSearchPreview(item);
+                };
+                if (str(item, "application_key") == m_pendingApplication)
+                {
+                    waiting = true;
+                    showSearchPreview(item);
+                }
+            }
+        }
+        if (!waiting)
+            m_pendingApplication.clear();
+
         std::string warnings;
         for (const auto &w : result["warnings"].toArray())
         {
@@ -3509,6 +3611,8 @@ class AppStore
             count += " · some sources unavailable";
         if (!str(result, "message").empty())
             count += " · " + str(result, "message");
+        if (searching || !previews.empty())
+            count = "Searching software sources…";
         m_status->setText(count);
 
         if (m_showingCachedUpdates)
@@ -3518,8 +3622,10 @@ class AppStore
         }
         else
         {
-            if (!m_groups.empty())
+            if (!waiting && !m_groups.empty())
                 select(selected);
+            else if (!waiting && !previews.empty())
+                showSearchPreview(previews.front(), false);
             m_iconDebounce.start(1ms);
         }
     }
@@ -3655,6 +3761,9 @@ class AppStore
         for (size_t n = 0; n < m_rows.size(); n++)
             m_rows[n]->selected(n == i);
 
+        m_pendingApplication.clear();
+        for (const auto &[id, row] : m_previewRows)
+            row->selected(false);
         m_variants = m_groups[i];
         m_activeApplication = groupKey(m_variants[0]);
 
@@ -4932,6 +5041,9 @@ class AppStore
     ui::DialogButton *m_updateAll;
     ui::Button *m_updateHistory;
     J::Array m_featured;
+    // Owned by the landing page. Cleared before replacing the list content.
+    std::map<size_t, FeaturedCard *> m_featuredCards;
+    std::string m_discoverBuffer, m_pendingApplication;
     bool m_featuredLoaded = false;
     size_t m_featuredPage = 0;
     std::string m_catalogBuffer;
@@ -4958,6 +5070,7 @@ class AppStore
     std::vector<NavigationItem *> m_nav;
     std::vector<std::string> m_navPages;
     std::vector<AppRow *> m_rows;
+    std::map<std::string, AppRow *> m_previewRows;
     std::vector<std::vector<J>> m_groups;
     std::vector<J> m_variants;
     std::string m_activeApplication;

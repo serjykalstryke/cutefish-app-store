@@ -19,13 +19,44 @@ int main(int argc,char** argv){
     isolatePreferences("native_search");
  const bool live=argc>1 && std::string(argv[1])=="--live";
  const auto fixture=std::filesystem::absolute("work/search-fixture");std::filesystem::create_directories(fixture);std::filesystem::create_directories("outputs");
- if(!live){auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SEARCH_FIXTURE_DIR",fixture.c_str(),1);for(auto file:{"launch.json","plan.json","detail-requests.log","duplicate-complete"})std::filesystem::remove(fixture/file);}
+ if(!live){auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SEARCH_FIXTURE_DIR",fixture.c_str(),1);for(auto file:{"launch.json","plan.json","detail-requests.log","duplicate-complete","refresh-card","refresh-search","detail-called"})std::filesystem::remove(fixture/file);}
  ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& w=store.window();w.grab();
- auto* search=find<ui::SearchField>(w.contentView(),[](auto*){return true;});assert(search);search->setText(live?"firefox":"example");search->onAccepted();
+ auto* search=find<ui::SearchField>(w.contentView(),[](auto*){return true;});assert(search);
+ const bool indexed = !live && std::getenv("APP_STORE_INDEX_FIXTURE");
+ FeaturedCard *cachedCard = nullptr;
+ if(!indexed){search->setText(live?"firefox":"example");search->onAccepted();}
  base::Timer poll(&app.loop());int stage=0,ticks=0;
  poll.onTimeout=[&]{
   if(++ticks>400){std::cerr<<"Search test timeout at stage "<<stage<<"\n";app.quit(1);return;}
   w.grab();auto* root=w.contentView();
+  if(indexed){
+   auto* card=find<FeaturedCard>(root,[](auto*){return true;});
+   if(stage==0 && card && text(card,"Cached summary")){
+    cachedCard=card;
+    std::ofstream(fixture/"refresh-card")<<"ready";
+    stage=1;
+   }else if(stage==1 && card && text(card,"Fresh summary")){
+    assert(card==cachedCard);
+    click(w,card);
+    stage=2;
+   }else if(stage==2 && text(root,"Checking availability…")){
+    assert(!text(root,"Install") && !text(root,"Open") && !choices(root));
+    click(w,find<AppRow>(root,[](auto* row){return text(row,"Other App");}));
+    stage=3;
+   }else if(stage==3 && text(root,"Checking availability…")){
+    assert(!std::filesystem::exists(fixture/"detail-called"));
+    std::ofstream(fixture/"refresh-search")<<"ready";
+    stage=4;
+   }else if(stage==4 && text(root,"flatpak Publisher")){
+    assert(!text(root,"Checking availability…"));
+    std::string id;
+    std::ifstream(fixture/"detail-called")>>id;
+    assert(id=="org.example.Other");
+    std::cout<<"Featured refresh and read-only search previews passed.\n";
+    app.quit();
+   }
+   return;
+  }
   if(live){
    auto* source=find<ui::ComboBox>(root,[](auto* c){return c->items().size()>=3 && c->items()[0].starts_with("Flatpak");});
    if(source && text(root,"Firefox") && !text(root,"Loading app details…")){

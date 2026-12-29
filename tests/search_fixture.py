@@ -17,8 +17,32 @@ records += [dict(base,source='deb',id='example-browser',app_id='org.example.Brow
             dict(base,source='flatpak',id='org.example.Other',scope='system',remote='flathub',branch='stable',arch='x86_64',name='Other App')]
 if os.environ.get('APP_STORE_SETTINGS_FIXTURE'):
     for item in records:item['installed']=False
-if r['op']=='discover':result=dict(items=[],warnings=[])
+indexed = os.environ.get('APP_STORE_INDEX_FIXTURE')
+
+def wait_for(name):
+    for _ in range(200):
+        if (root / name).exists():
+            return
+        time.sleep(.025)
+    raise RuntimeError('Timeout waiting for ' + name)
+
+if r['op']=='discover':
+    result = dict(items=[], warnings=[])
+    if indexed:
+        assert r.get('progressive')
+        card = dict(feature_name='Example Browser', query='example', source='deb',
+                    summary='Cached summary', icon='application-x-executable')
+        print(json.dumps(dict(event='discover_progress', items=[card])), flush=True)
+        wait_for('refresh-card')
+        result['items'] = [dict(card, summary='Fresh summary')]
 elif r['op']=='list':
+    if indexed:
+        assert r.get('progressive')
+        items, _ = b.group_search_results(records)
+        previews = b.pending_previews(records, {'deb', 'flatpak'}, [])
+        print(json.dumps(dict(event='search_progress', completed=0, providers=4,
+                              result=dict(items=[], previews=previews, warnings=[]))), flush=True)
+        wait_for('refresh-search')
     if os.environ.get('APP_STORE_DUPLICATE_FIXTURE') and r.get('progressive'):
         items,total=b.group_search_results(records)
         snapshot=dict(items=items,warnings=[],total=total)
@@ -42,6 +66,8 @@ elif r['op']=='list':
         time.sleep(3)
     items,total=b.group_search_results(records);result=dict(items=items,warnings=[],total=total)
 elif r['op']=='details':
+    if indexed:
+        (root / 'detail-called').write_text(r['target']['id'])
     if os.environ.get('APP_STORE_DUPLICATE_FIXTURE'):
         with (root/'detail-requests.log').open('a') as log:
             print(r['target']['id'],file=log,flush=True)
