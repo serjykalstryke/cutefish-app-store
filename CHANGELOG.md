@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0 — 2026-12-28
+
+- Show cached featured apps on repeat launches while Debian and Flatpak refresh.
+  Update matching cards in place to preserve your position in the carousel.
+- Preview Debian and Flatpak desktop apps from a local search index while
+  live searches run. Snap and AppImage results still come from live searches.
+- Keep your selected preview open when the matching live result arrives.
+  Install and Open become available only after a source confirms the app.
+- Limit the index to 64 MiB and rebuild it during discovery when catalogs
+  change or the index expires. Searches still work if the index is unavailable.
+
 ## 0.10.0 — 2026-12-28
 
 ### Performance
