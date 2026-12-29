@@ -1,0 +1,83 @@
+name: Publish Cutefish App Store 0.11.0
+on:
+  push:
+    branches: [release/publish-v0.11.0]
+permissions: {}
+jobs:
+  publish:
+    if: github.event.before == '5147ea24c43e6e5ce9e679ef1c7a14506408f164' && github.repository == 'serjykalstryke/cutefish-app-store'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: serjykalstryke/cutefish-app-store
+      TARGET: 5147ea24c43e6e5ce9e679ef1c7a14506408f164
+      RUN_ID: "52432381534"
+      TAG: v0.11.0
+    steps:
+      - name: Check the merged commit and both native artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$TARGET" '.head_sha == $sha and .path == ".github/workflows/packages.yml" and .conclusion == "success" and .event == "push" and .head_branch == "release/native-packages"'
+          gh api "repos/$GH_REPO/actions/artifacts/18106418363/zip" > amd64.zip
+          echo "04ba2db787d287034f96bb830a83fdded5cb10951b19f108b7ea0a874c330c53  amd64.zip" | sha256sum -c -
+          gh api "repos/$GH_REPO/actions/artifacts/18107741269/zip" > arm64.zip
+          echo "fea1596dba559c36d19cbeac18b3c866095bef7e0d0b01d89c6979661fc5351f  arm64.zip" | sha256sum -c -
+          for arch in amd64 arm64; do
+            mkdir "$arch"
+            deb="cutefish-app-store_0.11.0_$arch.deb"
+            unzip -p "$arch.zip" "$deb" > "$arch/$deb"
+            test "$(dpkg-deb -f "$arch/$deb" Package)" = cutefish-app-store
+            test "$(dpkg-deb -f "$arch/$deb" Version)" = 0.11.0
+            test "$(dpkg-deb -f "$arch/$deb" Architecture)" = "$arch"
+            dpkg-deb -x "$arch/$deb" "$arch/root"
+            test -x "$arch/root/usr/libexec/cutefish-app-store/app_store_backend.py"
+            echo "78c42270e2fe75ce2f96c727daf26730aff1f865747db706c7f3ac7c74f1d7f4  $arch/root/usr/libexec/cutefish-app-store/app_store_backend.py" | sha256sum -c -
+            echo "d5089495a342df6bcbaf2646b170d0ddeb240eba65734be2ea67c17be40b0b9f  $arch/root/usr/share/metainfo/org.cutefish.AppStore.metainfo.xml" | sha256sum -c -
+            mv "$arch/$deb" "$deb"
+          done
+          sha256sum cutefish-app-store_0.11.0_{amd64,arm64}.deb > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - name: Tag the merged source and publish the verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          Cutefish App Store 0.11.0 shows featured apps and search matches sooner while your software sources refresh.
+
+          ### What changed
+
+          - On repeat launches, the catalog shows saved featured apps first. Matching cards update in place so you keep your spot in the carousel.
+          - Search and category pages can preview Debian and Flatpak desktop apps from a local index. You can select a preview while the store checks availability. Install and Open appear once a live source confirms the app and its status.
+          - Snap and AppImage still use live results. All four sources remain available in the same search.
+          - The store builds the index in the background on first use. It uses up to 64 MiB and rebuilds during discovery after catalog changes or 24 hours. Live searches still work if the index is unavailable.
+
+          ### Install or upgrade
+
+          On Debian 13 with the Cutefish desktop, download the `amd64` package for 64-bit Intel or AMD, or `arm64` for 64-bit ARM. Close App Store before upgrading. From the download folder, run
+
+          ```sh
+          sudo apt install "./cutefish-app-store_0.11.0_$(dpkg --print-architecture).deb"
+          ```
+
+          See [the user guide](https://github.com/serjykalstryke/cutefish-app-store/blob/v0.11.0/docs/USAGE.md#verify-a-download) to verify your download with SHA256SUMS.
+          NOTES
+          tag_object=$(gh api "repos/$GH_REPO/git/tags" -f tag="$TAG" -f message="Cutefish App Store $TAG" -f object="$TARGET" -f type=commit --jq .sha)
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$tag_object" --silent
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$TARGET"
+          gh release create "$TAG" cutefish-app-store_0.11.0_{amd64,arm64}.deb SHA256SUMS --verify-tag --latest --title "Cutefish App Store 0.11.0" --notes-file notes.md
+      - name: Verify published downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --dir published
+          cmp SHA256SUMS published/SHA256SUMS
+          (cd published && sha256sum -c SHA256SUMS)
+          gh api "repos/$GH_REPO/releases/latest" | jq -e '.tag_name == "v0.11.0" and (.assets | length) == 3 and (.draft | not) and (.prerelease | not)'
