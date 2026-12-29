@@ -74,6 +74,39 @@ CUTEFISH_APP_STORE_BRANDING="$PWD/data/branding.json" \
 ./build/cutefish-app-store
 ```
 
+## Catalog previews
+
+The native client opts into progressive discovery and search. On first use,
+discovery sends the featured cards before building a local SQLite FTS5 index.
+Subsequent launches can paint those cards before either provider finishes.
+The carousel updates metadata in place when the same apps remain featured.
+
+The index lives in `$XDG_CACHE_HOME/cutefish-app-store/catalog.sqlite`
+(defaulting to `~/.cache/cutefish-app-store/catalog.sqlite`). It is disposable,
+limited to 64 MiB and refreshed on discovery after 24 hours or when the source
+stamp changes. The stamp includes APT source and catalog paths, Flatpak
+configuration, active metadata, architecture and the selected Flatpak release.
+A failed read or rebuild leaves live searches available.
+
+The preview covers Debian and Flatpak desktop apps with local AppStream
+metadata and an available package or exact app ref. It searches names, IDs,
+keywords, short summaries and categories. The backend shortlists up to 512
+candidates, prioritizes exact matches, and uses the normal ranking and grouping
+rules to preview up to 20 apps. Search queries are never saved in this index.
+Live results determine all source choices, installed state and actions, and
+include Snap, AppImage, technical packages and long-description matches.
+
+To check the protocol in a development VM, run the first command twice, then
+search. A warm hit should emit `discover_progress` before the final result.
+When a matching source is still pending, look for `search_progress` with
+`completed` equal to zero. Set `CUTEFISH_APP_STORE_PROFILE=1` for timings on
+stderr. Keep the normal cache directory to reuse the same index between runs.
+
+```sh
+echo '{"op":"discover","progressive":true}' | python3 backend/app_store_backend.py
+echo '{"op":"list","mode":"search","query":"firefox","progressive":true}' | python3 backend/app_store_backend.py
+```
+
 ## Code style
 
 Follow the [C++ formatting rules](../.clang-format) and [editor settings](../.editorconfig).
@@ -91,6 +124,8 @@ With the build and runtime dependencies above, run the same checks as the
 sudo apt install dbus
 python3 tests/test_backend.py -v
 python3 tests/test_search.py -v
+python3 tests/test_appstream_cache.py -v
+python3 tests/test_catalog_index.py -v
 python3 tests/test_details.py -v
 python3 tests/test_discover.py -v
 python3 tests/test_debian_catalog.py -v
@@ -128,6 +163,9 @@ apps or changing the host’s software sources.
 ./build/cutefish-app-store-icons-smoke
 ./build/cutefish-app-store-management-smoke
 ./build/cutefish-app-store-search-smoke
+APP_STORE_PROGRESSIVE_FIXTURE=1 ./build/cutefish-app-store-search-smoke
+APP_STORE_DUPLICATE_FIXTURE=1 ./build/cutefish-app-store-search-smoke
+APP_STORE_INDEX_FIXTURE=1 ./build/cutefish-app-store-search-smoke
 ./build/cutefish-app-store-settings-smoke
 ./build/cutefish-app-store-sources-smoke
 ./build/cutefish-app-store-releases-smoke

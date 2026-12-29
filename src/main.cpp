@@ -1521,6 +1521,7 @@ class AppStore
         m_variants.clear();
         m_groups.clear();
         m_rows.clear();
+        m_previewRows.clear();
         m_selectedVariant = 0;
         m_featuredCards.clear();
         m_dropZone = nullptr;
@@ -2236,6 +2237,7 @@ class AppStore
         const auto snapshot = J::object({
             {"items", result["items"]},
             {"previews", result["previews"].toArray()},
+            {"waiting", m_catalogProcess && result["items"].toArray().empty()},
             {"warnings", result["warnings"]},
             {"message", str(result, "message")}
         }).serialize();
@@ -2319,8 +2321,9 @@ class AppStore
 
                     if (!result["ok"].toBool())
                     {
-                        m_status->setText(
-                            "Could not complete the search.");
+                        if (!m_previewRows.empty())
+                            applyCatalogSnapshot(J::object({{"items", J::Array{}}, {"warnings", J::Array{}}}));
+                        m_status->setText("Could not complete the search.");
                         return;
                     }
 
@@ -3409,13 +3412,16 @@ class AppStore
         return str(item, "source") + ":" + str(item, "id");
     }
 
-    void showSearchPreview(const J &item)
+    void showSearchPreview(const J &item, bool userSelected = true)
     {
         // Preview cards never enter the actionable variants or details backend.
         cancelDetails();
         m_variants.clear();
         m_activeApplication.clear();
-        m_pendingApplication = str(item, "application_key");
+        const auto key = str(item, "application_key");
+        m_pendingApplication = userSelected ? key : std::string{};
+        for (const auto &[id, row] : m_previewRows)
+            row->selected(id == key);
         for (auto *row : m_rows)
             row->selected(false);
         m_detail->setVisible(true);
@@ -3482,18 +3488,22 @@ class AppStore
         }
 
         m_featuredCards.clear();
+        m_previewRows.clear();
         const auto previews = result["previews"].toArray();
+        const bool searching = m_page == "discover" && m_catalogProcess && m_groups.empty();
         auto *col = m_list->setContent<ui::Column>();
         col->setSpacing(7);
         if (m_groups.empty() && previews.empty())
         {
             auto *empty = col->addChild<Panel>();
             label(empty,
+                  searching ? "Searching software sources…" :
                   m_page == "installed" ? (m_updateFilter->currentIndex() == 1 ? "No updates in this view"
                                                                                : "No applications in this view")
                                         : "No results",
                   21, 650, true);
-            label(empty, "Check the source messages below, or try another search.", 13, 400, true);
+            if (!searching)
+                label(empty, "Check the source messages below, or try another search.", 13, 400, true);
             detailEmpty();
             m_detail->setVisible(false);
         }
@@ -3531,7 +3541,7 @@ class AppStore
                 }
             }
 
-            if (groupKey(m_groups[i][0]) == m_pendingApplication && !m_pendingApplication.empty())
+            if (!m_pendingApplication.empty() && groupKey(m_groups[i][0]) == m_pendingApplication)
             {
                 selected = i;
                 m_pendingApplication.clear();
@@ -3567,6 +3577,7 @@ class AppStore
             for (const auto &item : previews)
             {
                 auto *row = col->addChild<AppRow>(item);
+                m_previewRows.emplace(str(item, "application_key"), row);
                 row->onClicked = [this, item, generation = m_catalogGeneration]
                 {
                     if (generation == m_catalogGeneration)
@@ -3600,7 +3611,7 @@ class AppStore
             count += " · some sources unavailable";
         if (!str(result, "message").empty())
             count += " · " + str(result, "message");
-        if (!previews.empty())
+        if (searching || !previews.empty())
             count = "Searching software sources…";
         m_status->setText(count);
 
@@ -3614,7 +3625,7 @@ class AppStore
             if (!waiting && !m_groups.empty())
                 select(selected);
             else if (!waiting && !previews.empty())
-                showSearchPreview(previews.front());
+                showSearchPreview(previews.front(), false);
             m_iconDebounce.start(1ms);
         }
     }
@@ -3751,6 +3762,8 @@ class AppStore
             m_rows[n]->selected(n == i);
 
         m_pendingApplication.clear();
+        for (const auto &[id, row] : m_previewRows)
+            row->selected(false);
         m_variants = m_groups[i];
         m_activeApplication = groupKey(m_variants[0]);
 
@@ -5057,6 +5070,7 @@ class AppStore
     std::vector<NavigationItem *> m_nav;
     std::vector<std::string> m_navPages;
     std::vector<AppRow *> m_rows;
+    std::map<std::string, AppRow *> m_previewRows;
     std::vector<std::vector<J>> m_groups;
     std::vector<J> m_variants;
     std::string m_activeApplication;

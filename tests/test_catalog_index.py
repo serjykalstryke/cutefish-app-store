@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -59,14 +60,26 @@ class IndexTests(unittest.TestCase):
 
     def test_warm_featured_precedes_live_refresh(self):
         initial = self.build()
-        self.meta[('org.mozilla.firefox', 'x86_64', 'stable', 'remote')]['summary'] = 'New'
         with patch.object(b, 'write_catalog_index', side_effect=AssertionError('warm rebuild')):
             def refresh(*args, **kwargs):
                 self.assertEqual(self.events[0]['items'], b.featured_preview(initial['items']))
                 return self.command(*args, **kwargs)
             self.run.side_effect = refresh
             result = b.discover_apps(progressive=True)
-        self.assertEqual(result['items'][0]['summary'], 'New')
+        self.assertEqual(initial, result)
+
+    def test_changed_live_card_updates_next_launch(self):
+        self.build()
+        self.meta[('org.mozilla.firefox', 'x86_64', 'stable', 'remote')]['summary'] = 'New'
+        b.discover_apps(progressive=True)
+        self.assertEqual(self.events[0]['items'][0]['summary'], 'Fast')
+        self.assertEqual(b.read_catalog_index(b.catalog_stamp())[0]['summary'], 'New')
+
+    def test_broad_preview_preserves_late_exact_match(self):
+        entries = [dict(id=f'app{i}', source='flatpak', name=f'App {i}') for i in range(750)]
+        entries.append(dict(id='org.example.App', source='flatpak', name='App'))
+        b.write_catalog_index(b.catalog_stamp(), [], entries, {})
+        self.assertEqual(b.local_matches('app', ['flatpak'])[0]['name'], 'App')
 
     def test_new_query_uses_categories_keywords_unicode_and_exact_sources(self):
         self.build()
@@ -82,14 +95,22 @@ class IndexTests(unittest.TestCase):
     def test_live_results_replace_preview_without_leaking_targets(self):
         self.build()
         request = dict(mode='search', query='firefox', source='flatpak', progressive=True)
+        ready = threading.Event()
+        started = threading.Event()
         def provider(source, query):
+            started.set()
+            self.assertTrue(ready.wait(timeout=3))
             self.assertEqual(self.events[0]['completed'], 0)
             preview = self.events[0]['result']
             self.assertEqual(preview['items'], [])
             self.assertEqual(preview['previews'][0]['name'], 'Firefox')
             self.assertFalse({'id', 'source', 'installed', 'path'} & preview['previews'][0].keys())
             return dict(items=[], warnings=['removed'])
-        with patch.object(b, 'search_provider', side_effect=provider):
+        def preview(event):
+            self.assertTrue(started.wait(timeout=3))
+            self.events.append(event)
+            ready.set()
+        with patch.object(b, 'search_provider', side_effect=provider), patch.object(b, 'emit', side_effect=preview):
             self.assertEqual(b.listing(request), dict(items=[], warnings=['removed'], total=0, message=''))
 
     def test_pending_cards_disappear_when_source_finishes_or_live_group_exists(self):
