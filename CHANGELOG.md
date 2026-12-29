@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-29
 
 - Search the local AppImageHub index without rescanning the entire catalog
   for each query.

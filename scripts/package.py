@@ -57,7 +57,7 @@ if args.check_only:raise SystemExit(0)
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
- args.output = Path('cutefish-app-store_0.11.1_' + arch + '.deb')
+ args.output = Path('cutefish-app-store_0.12.0_' + arch + '.deb')
 
 with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  root=Path(temp)
@@ -84,10 +84,10 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  (root/'DEBIAN').mkdir()
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
-Version: 0.11.1
+Version: 0.12.0
 Architecture: {arch}
 Maintainer: App Store contributors
-Provides: cutefish-app-center (= 0.11.1)
+Provides: cutefish-app-center (= 0.12.0)
 Replaces: cutefish-app-center, cutefish-store
 Conflicts: cutefish-app-center, cutefish-store
 Section: admin
