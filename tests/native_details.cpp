@@ -123,6 +123,7 @@ int main(int argc,char** argv) {
             assert(preview);
             auto *button = findView<ScreenshotButton>(preview, [](auto *) { return true; });
             assert(button && button->cursorShape() == ui::CursorShape::ZoomIn);
+            assert(!findLabel(root, "Enlarge…"));
             click(window, preview);
             stage = 3;
         }
@@ -144,7 +145,12 @@ int main(int argc,char** argv) {
         {
             assert(findLabel(root, "Second screenshot"));
             assert(findLabel(root, "Install"));
-            click(window, findLabel(root, "Enlarge…"));
+            auto *button = findView<ScreenshotButton>(root, [](auto *) { return true; });
+            assert(button);
+            ui::TestInput::setKeyboardFocus(window, true);
+            button->setFocus(ui::FocusReason::Keyboard);
+            assert(button->hasVisibleFocus());
+            ui::TestInput::typeKey(window, ui::key::Space);
             stage = 5;
         }
         else if (stage == 6 && app.windows().size() == 1)

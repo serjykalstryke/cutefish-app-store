@@ -4139,10 +4139,8 @@ class AppStore
 
         auto current = std::make_shared<size_t>(0);
         auto open = [this, current, shots, name = str(item, "name")] { screenshotDialog(shots, *current, name); };
-        auto *image = panel->addChild<GalleryPreview>(str(shots.front(), "path"), open);
-        auto *controls = screenshotControls(panel, image, shots, current);
-        auto *enlarge = controls->addChild<ui::Button>("Enlarge…");
-        enlarge->onClicked = std::move(open);
+        auto *image = panel->addChild<GalleryPreview>(str(shots.front(), "path"), std::move(open));
+        screenshotControls(panel, image, shots, current);
     }
 
     void openPermissions(const J &item)
