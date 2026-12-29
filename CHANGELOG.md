@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Search the local AppImageHub index without rescanning the entire catalog
+  for each query.
+- Preview previously discovered Snap apps while the store checks availability
+  and looks for new matches. Keep matching apps together as sources respond.
+
 ## 0.11.1 — 2026-12-29
 
 - Widen the app info pane from 412 to 560 pixels at the default window size.

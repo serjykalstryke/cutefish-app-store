@@ -22,8 +22,8 @@ before continuing.
 
 1. Open **Catalog** and search by name or category. Try `Krita` for a specific
    app or `image editors` to compare alternatives. Results under **Checking
-   availability…** are previews from the local Debian and Flatpak index.
-   You can select a preview while you wait for a source to confirm the app.
+   availability…** are local previews of Debian, Flatpak, AppImage and previously
+   found Snap apps. You can select a preview while its source confirms the app.
 2. Select a result. When the catalogs identify the same app, **Software source**
    lists its available formats together. Switch sources to see the version,
    publisher, screenshots, and installation status each one provides.

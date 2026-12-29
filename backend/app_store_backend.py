@@ -1517,15 +1517,19 @@ def flatpak_permissions(metadata):
 APPIMAGE_FEED = "https://appimage.github.io/feed.json"
 CATALOG_MAX_BYTES = 12 * 1024 * 1024
 
-def appimage_feed():
-    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cutefish-app-store"
+def appimage_feed(query=None):
+    cache_dir = cache_home()
     cache = cache_dir / "appimage-feed.json"
 
     try:
-        if cache.is_file() and time.time() - cache.stat().st_mtime < 86400:
+        info = cache.stat()
+        if stat.S_ISREG(info.st_mode) and 0 <= time.time() - info.st_mtime < INDEX_MAX_AGE:
+            if query is not None:
+                with contextlib.suppress(*INDEX_ERRORS):
+                    return read_appimage_index(query, info)
             data = json.loads(cache.read_text())
             if isinstance(data.get("items"), list):
-                return data["items"]
+                return index_appimage_feed(data["items"], query, info)
     except (OSError, ValueError, AttributeError):
         pass
 
@@ -1552,7 +1556,10 @@ def appimage_feed():
         try:
             with os.fdopen(fd, "wb") as output:
                 output.write(raw)
+                output.flush()
+                info = os.fstat(output.fileno())
             os.replace(temporary, cache)
+            return index_appimage_feed(data["items"], query, info)
         finally:
             Path(temporary).unlink(missing_ok=True)
     except OSError:
@@ -1560,31 +1567,33 @@ def appimage_feed():
     return data["items"]
 
 
+def appimage_record(entry):
+    if not isinstance(entry, dict):
+        return None
+    name = entry.get("name")
+    if not isinstance(name, str) or not name or len(name) > 300:
+        return None
+
+    description = entry.get("description")
+    summary = html.unescape(re.sub(r"<[^>]*>", " ", description if isinstance(description, str) else ""))
+    categories = entry.get("categories")
+    return dict(source="appimage", id=hashlib.sha256(name.encode()).hexdigest(),
+                name=name, summary=" ".join(summary.split())[:1500], scope="catalog", installed=False,
+                categories=[x for x in categories if isinstance(x, str)] if isinstance(categories, list) else [],
+                catalog=True, icon="application-x-executable",
+                catalog_url="https://appimage.github.io/" + urllib.parse.quote(name, safe="") + "/")
+
+
 def appimage_catalog(query):
     result, artwork = [], {}
+    for entry in appimage_feed(query):
+        item = appimage_record(entry)
+        if item:
+            result.append(item)
+            artwork[item['id']] = entry
 
-    for entry in appimage_feed():
-        if not isinstance(entry, dict):
-            continue
-
-        name = entry.get("name")
-        if not isinstance(name, str) or not name or len(name) > 300:
-            continue
-
-        description = entry.get("description") or ""
-        if not isinstance(description, str):
-            description = ""
-
-        summary = html.unescape(re.sub(r"<[^>]*>", " ", description))
-        summary = " ".join(summary.split())
-        result.append(dict(source="appimage", id=hashlib.sha256(name.encode()).hexdigest(),
-                           name=name, summary=summary[:1500], scope="catalog", installed=False,
-                           categories=[x for x in (entry.get("categories") or []) if isinstance(x, str)],
-                           catalog=True, icon="application-x-executable",
-                           catalog_url="https://appimage.github.io/" + urllib.parse.quote(name, safe="") + "/"))
-        artwork[result[-1]['id']] = appimage_artwork_locator(entry)
-
-    return [catalog_icon(item, artwork[item['id']]) for item in ranked_search(result, query)]
+    return [catalog_icon(item, appimage_artwork_locator(artwork[item['id']]))
+            for item in ranked_search(result, query)]
 
 
 def appimage_catalog_link(target):
@@ -3580,6 +3589,9 @@ def search_provider(source, query):
             if len(candidates) == SNAP_BETA_SEARCH_LIMIT:
                 warnings.append('Snap beta search checks the best 24 matches. Narrow your search for more specific results.')
 
+        with contextlib.suppress(*INDEX_ERRORS):
+            remember_snaps(items, release)
+
     return dict(items=items, warnings=warnings)
 
 
@@ -4300,26 +4312,26 @@ def index_row(item):
     )}
     for key in ('keywords', 'categories', 'desktop_ids', 'mediatypes'):
         entry[key] = item.get(key, [])
-    title = search_text(entry['name'] + ' ' + entry['summary'])
-    terms = [title, entry['id'], entry['app_id'], *entry['keywords']]
-    # The substring filter must also admit category matches without a literal
-    # name match. search_score still decides eligibility and ordering.
-    categories = set(entry['categories'])
-    for aliases, kinds, _, phrases in SEARCH_CATEGORIES:
-        if categories.intersection(kinds) or any(phrase in title for phrase in phrases):
-            terms.extend(aliases)
-    return (search_text(' '.join(terms)), entry['source'], search_text(entry['name']),
+    return (index_terms(entry), entry['source'], search_text(entry['name']),
             entry['id'].casefold(), entry['app_id'].casefold(), json.dumps(entry, ensure_ascii=False))
 
 
-@profile_operation
-def write_catalog_index(stamp, featured, flatpaks, debian):
-    """Build privately, then swap the complete database under existing readers."""
-    path = index_path()
+def index_terms(entry):
+    title = search_text(entry['name'] + ' ' + entry.get('summary', ''))
+    terms = [title, entry['id'], entry.get('app_id', ''), *entry.get('keywords', [])]
+    # The substring filter must also admit category matches without a literal
+    # name match. search_score still decides eligibility and ordering.
+    categories = set(entry.get('categories', []))
+    for aliases, kinds, _, phrases in SEARCH_CATEGORIES:
+        if categories.intersection(kinds) or any(phrase in title for phrase in phrases):
+            terms.extend(aliases)
+    return search_text(' '.join(terms))
+
+
+@contextlib.contextmanager
+def build_search_index(path, is_current):
+    """Publish a complete snapshot only if its input did not change during the build."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    available = set(run(['apt-cache', 'pkgnames']).splitlines()) if debian else set()
-    packages = (dict(meta, source='deb', id=name, scope='system')
-                for name, meta in debian.items() if name in available)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.catalog-index-')
     os.close(fd)
     temp = Path(name)
@@ -4328,31 +4340,50 @@ def write_catalog_index(stamp, featured, flatpaks, debian):
             db.execute('PRAGMA journal_mode=OFF')
             db.execute('PRAGMA page_size=4096')
             db.execute(f'PRAGMA max_page_count={INDEX_MAX_BYTES // 4096}')
-            db.execute('CREATE TABLE catalog(stamp TEXT, featured TEXT)')
-            db.execute('INSERT INTO catalog VALUES (?, ?)', (stamp, json.dumps(featured)))
-            db.execute("CREATE VIRTUAL TABLE apps USING fts5("
-                       "terms, provider UNINDEXED, title UNINDEXED, ident UNINDEXED, "
-                       "app_id UNINDEXED, entry UNINDEXED, tokenize='trigram', detail=none)")
-            for records in (flatpaks, packages):
-                db.executemany('INSERT INTO apps VALUES (?, ?, ?, ?, ?, ?)', map(index_row, records))
+            yield db
             db.commit()
-        if temp.stat().st_size <= INDEX_MAX_BYTES and stamp == catalog_stamp():
+        if temp.stat().st_size <= INDEX_MAX_BYTES and is_current():
             os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
 
 
-@profile_operation
-def read_catalog_index(stamp, query=None, sources=()):
-    path = index_path().absolute()
+@contextlib.contextmanager
+def open_search_index(path, *, immutable=True):
     info = path.lstat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_size > INDEX_MAX_BYTES
-            or not 0 <= time.time() - info.st_mtime < INDEX_MAX_AGE):
-        return None
-
-    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
+    if not stat.S_ISREG(info.st_mode) or info.st_size > INDEX_MAX_BYTES:
+        raise ValueError('Invalid search index')
+    # The Snap database is updated in place and needs normal SQLite locking.
+    options = '?mode=ro&immutable=1' if immutable else '?mode=ro'
+    uri = path.absolute().as_uri() + options
+    with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
         db.execute('PRAGMA trusted_schema=OFF')
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
+        yield db
+
+
+@profile_operation
+def write_catalog_index(stamp, featured, flatpaks, debian):
+    available = set(run(['apt-cache', 'pkgnames']).splitlines()) if debian else set()
+    packages = (dict(meta, source='deb', id=name, scope='system')
+                for name, meta in debian.items() if name in available)
+    with build_search_index(index_path(), lambda: stamp == catalog_stamp()) as db:
+        db.execute('CREATE TABLE catalog(stamp TEXT, featured TEXT)')
+        db.execute('INSERT INTO catalog VALUES (?, ?)', (stamp, json.dumps(featured)))
+        db.execute("CREATE VIRTUAL TABLE apps USING fts5("
+                   "terms, provider UNINDEXED, title UNINDEXED, ident UNINDEXED, "
+                   "app_id UNINDEXED, entry UNINDEXED, tokenize='trigram', detail=none)")
+        for records in (flatpaks, packages):
+            db.executemany('INSERT INTO apps VALUES (?, ?, ?, ?, ?, ?)', map(index_row, records))
+
+
+@profile_operation
+def read_catalog_index(stamp, query=None, sources=()):
+    path = index_path()
+    if not 0 <= time.time() - path.lstat().st_mtime < INDEX_MAX_AGE:
+        return None
+
+    with open_search_index(path) as db:
         row = db.execute('SELECT featured FROM catalog WHERE stamp=?', (stamp,)).fetchone()
         if not row:
             return None
@@ -4369,12 +4400,11 @@ def read_catalog_index(stamp, query=None, sources=()):
             return None
 
         normalized = search_text(query)
-        words = normalized.split()
-        if not words:
+        if not normalized:
             return []
         # FTS5 accelerates LIKE with trigrams, falling back to a scan for
         # two-character terms. Normalization removes SQL wildcard characters.
-        pattern = '%' + max(words, key=len) + '%'
+        pattern = search_pattern(query)
         # Bound Python decoding and ranking for very common terms. Exact names
         # and IDs must survive the shortlist even near the end of the catalog.
         rows = db.execute('''
@@ -4398,20 +4428,170 @@ def read_catalog_index(stamp, query=None, sources=()):
         return ranked_search(matches, query, limit=PREVIEW_LIMIT * 3)
 
 
+def search_pattern(query):
+    # A match must contain the longest word, including category aliases.
+    # Normalization strips LIKE wildcards. Ranking checks all the other words.
+    words = search_text(query).split()
+    return '%' + max(words, key=len) + '%' if words else None
+
+
+def appimage_stamp(info):
+    # The feed is replaced atomically. Pin each index to that particular file.
+    return json.dumps([1, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns])
+
+
+def index_appimage_feed(entries, query, info):
+    if query is not None:
+        with contextlib.suppress(*INDEX_ERRORS):
+            write_appimage_index(entries, info)
+            return read_appimage_index(query, info)
+    # Details require the complete records. Search also works without FTS5.
+    return entries
+
+
+def write_appimage_index(entries, info):
+    def rows():
+        for entry in entries:
+            item = appimage_record(entry)
+            if item:
+                fields = {k: entry[k] for k in ('name', 'description', 'categories', 'icons') if k in entry}
+                yield index_terms(item), search_text(item['name']), json.dumps(fields, ensure_ascii=False)
+
+    def current():
+        return appimage_stamp(info) == appimage_stamp((cache_home() / 'appimage-feed.json').stat())
+
+    with build_search_index(cache_home() / 'appimage.sqlite', current) as db:
+        db.execute('CREATE TABLE feed(stamp TEXT)')
+        db.execute('INSERT INTO feed VALUES (?)', (appimage_stamp(info),))
+        db.execute("CREATE VIRTUAL TABLE apps USING fts5("
+                   "terms, title UNINDEXED, entry UNINDEXED, tokenize='trigram', detail=none)")
+        db.executemany('INSERT INTO apps VALUES (?, ?, ?)', rows())
+
+
+def read_appimage_index(query, info, *, preview=False):
+    with open_search_index(cache_home() / 'appimage.sqlite') as db:
+        if not db.execute('SELECT 1 FROM feed WHERE stamp=?', (appimage_stamp(info),)).fetchone():
+            raise ValueError('AppImage feed changed')
+        # Bound preview work on broad queries. The provider must always score
+        # every candidate, even when the exact match is last in the feed.
+        words = sorted(set(search_text(query).split()), key=len, reverse=True)[:4]
+        if not words:
+            return []
+        # Intersect a few selective words before decoding broad category hits.
+        sql = 'SELECT entry FROM apps WHERE ' + ' AND '.join('terms LIKE ?' for _ in words)
+        params = ['%' + word + '%' for word in words]
+        if preview:
+            sql += ' ORDER BY (title = ?) DESC, (title LIKE ?) DESC LIMIT ?'
+            title = search_text(query)
+            params.extend([title, title + '%', PREVIEW_LIMIT * 3])
+        return [json.loads(raw) for (raw,) in db.execute(sql, params)]
+
+
+SNAP_PREVIEW_LIMIT = 1024
+
+
+def snap_index_path(release):
+    return cache_home() / f'snap-{os.uname().machine}-{release}.sqlite'
+
+
+def remember_snaps(items, release):
+    """Cache only the presentation of successful store matches, never a query or install state."""
+    if not items:
+        return
+    path = snap_index_path(release)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > INDEX_MAX_BYTES:
+        return
+
+    now = time.time()
+    rows = []
+    for item in items:
+        entry = {k: item[k] for k in ('id', 'name', 'summary', 'channel', 'common_ids', 'description') if k in item}
+        terms = index_terms(entry) + ' ' + search_text(entry.get('description', ''))
+        rows.append((entry['id'], now, terms, json.dumps(entry, ensure_ascii=False)))
+
+    def update(db):
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA max_page_count=4096')
+        db.execute('CREATE TABLE IF NOT EXISTS apps(ident TEXT PRIMARY KEY, seen REAL, terms TEXT, entry TEXT)')
+        db.execute('DELETE FROM apps WHERE seen < ? OR seen > ?', (now - INDEX_MAX_AGE, now))
+        db.executemany('INSERT OR REPLACE INTO apps VALUES (?, ?, ?, ?)', rows)
+        db.execute('DELETE FROM apps WHERE rowid IN (SELECT rowid FROM apps ORDER BY rowid DESC LIMIT -1 OFFSET ?)',
+                   (SNAP_PREVIEW_LIMIT,))
+
+    # Skip busy databases without holding up the live result. Only replace a
+    # corrupt snapshot, never one another search is updating or has repaired.
+    try:
+        with contextlib.closing(sqlite3.connect(path, timeout=0)) as db, db:
+            update(db)
+    except sqlite3.DatabaseError as error:
+        if getattr(error, 'sqlite_errorcode', None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            raise
+
+        def unchanged():
+            current = path.lstat()
+            return current.st_ino == info.st_ino and current.st_mtime_ns == info.st_mtime_ns
+
+        with build_search_index(path, unchanged) as db:
+            update(db)
+
+
+def snap_previews(query):
+    release = catalog_releases().get('snap', 'stable')
+    now = time.time()
+    with open_search_index(snap_index_path(release), immutable=False) as db:
+        rows = db.execute('SELECT entry FROM apps WHERE seen BETWEEN ? AND ? AND terms LIKE ? LIMIT ?',
+                          (now - INDEX_MAX_AGE, now, search_pattern(query), SNAP_PREVIEW_LIMIT))
+        matches = []
+        for (raw,) in rows:
+            entry = json.loads(raw)
+            if (not isinstance(entry, dict) or
+                    not all(isinstance(entry.get(k), str) for k in ('id', 'name', 'channel')) or
+                    not all(isinstance(entry.get(k, ''), str) for k in ('summary', 'description'))):
+                continue
+            ids = entry.get('common_ids', [])
+            matches.append(dict(source='snap', id=entry['id'], name=entry['name'], scope='system',
+                                channel=entry['channel'], summary=entry.get('summary', ''),
+                                description=entry.get('description', ''), icon='application-x-executable',
+                                common_ids=ids if isinstance(ids, list) else []))
+        return matches
+
+
 def local_matches(query, sources):
+    matches = []
     indexed = set(sources).intersection(('deb', 'flatpak'))
     if indexed:
-        try:
-            return read_catalog_index(catalog_stamp(), query, indexed) or []
-        except INDEX_ERRORS:
-            pass
-    return []
+        with contextlib.suppress(*INDEX_ERRORS):
+            matches.extend(read_catalog_index(catalog_stamp(), query, indexed) or [])
+    already_ranked = len(matches)
+    if 'appimage' in sources:
+        with contextlib.suppress(*INDEX_ERRORS):
+            info = (cache_home() / 'appimage-feed.json').stat()
+            if 0 <= time.time() - info.st_mtime < INDEX_MAX_AGE:
+                entries = read_appimage_index(query, info, preview=True)
+                matches.extend(item for entry in entries if (item := appimage_record(entry)))
+    if 'snap' in sources:
+        with contextlib.suppress(*INDEX_ERRORS):
+            matches.extend(snap_previews(query))
+    if len(matches) == already_ranked:
+        return matches
+    return ranked_search(matches, query, limit=PREVIEW_LIMIT * 3)
 
 
 def pending_previews(matches, pending, live):
     """Keep still-pending apps visible as other providers finish."""
-    seen = {item['application_key'] for item in live}
-    grouped, _ = group_search_results([item for item in matches if item['source'] in pending], PREVIEW_LIMIT)
+    candidates = [item for item in matches if item['source'] in pending]
+    if not candidates:
+        return []
+    # An AppImage name may join a Snap or Flatpak with an explicit app ID.
+    # Group copies together so pending variants never duplicate a live card
+    # or change the confirmed source choices shown on that card.
+    confirmed = [dict(item, confirmed=True) for item in live]
+    grouped, _ = group_search_results(confirmed + candidates, len(live) + PREVIEW_LIMIT)
+    seen = {item['application_key'] for item in grouped if item.get('confirmed')}
     cards = []
     for item in grouped:
         key = item['application_key']
@@ -4420,6 +4600,8 @@ def pending_previews(matches, pending, live):
             cards.append(dict(application_key=key, name=item['application_name'],
                               summary=item['application_summary'], icon=item['application_icon'],
                               application_sources=item['application_sources']))
+            if len(cards) == PREVIEW_LIMIT:
+                break
     return cards
 
 
