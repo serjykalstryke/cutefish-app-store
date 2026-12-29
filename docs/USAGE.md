@@ -27,6 +27,8 @@ before continuing.
 2. Select a result. When the catalogs identify the same app, **Software source**
    lists its available formats together. Switch sources to see the version,
    publisher, screenshots, and installation status each one provides.
+   Click a screenshot to enlarge it over the store. Use the arrows to browse
+   and press `Esc` to return to the same screenshot in the info pane.
 3. Select **Install** to [review the proposed changes](screenshots/install-review.png).
    Check the source and any permissions or dependencies listed. Choose **Cancel**
    to go back or confirm the installation. The desktop may ask for authorization.
@@ -149,6 +151,8 @@ to review what still needs attention.
 | --- | --- |
 | Focus search | `Ctrl+F` |
 | Return to App Catalog and clear the search | `Alt+Left` |
+| Browse enlarged screenshots | `Left` or `Right` |
+| Close the screenshot viewer | `Esc` |
 | Choose a local file | `Ctrl+O` |
 | Reload the current view | `Ctrl+R` |
 | Open Settings | `Ctrl+,` |

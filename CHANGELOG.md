@@ -6,6 +6,8 @@
   for each query.
 - Preview previously discovered Snap apps while the store checks availability
   and looks for new matches. Keep matching apps together as sources respond.
+- Click a screenshot in the info pane to open a larger view above the store.
+  Browse with the arrow keys and press Escape to return to the same spot.
 
 ## 0.11.1 — 2026-12-29
 

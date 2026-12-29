@@ -566,11 +566,34 @@ class UpdateOperation : public ui::DialogWindow
     ui::DialogButton *m_close;
 };
 
+// Keep the image unobscured at rest and use the toolkit's native click,
+// touch and keyboard activation instead of interpreting raw pointer events.
+class ScreenshotButton : public ui::Button
+{
+  public:
+    ScreenshotButton()
+    {
+        setCursorShape(ui::CursorShape::ZoomIn);
+        setToolTip("Enlarge screenshot");
+        setTracksHover(true);
+    }
+
+  protected:
+    void paint(ui::Painter &p) override
+    {
+        if (isHovered() || hasVisibleFocus())
+            p.strokeRoundedRect(localRect().adjusted(1, 1, -1, -1), 10, ui::Theme::current().highlight, 2);
+    }
+};
+
 class GalleryPreview : public ui::ImageView
 {
   public:
-    explicit GalleryPreview(const std::string &path) : ui::ImageView(path)
+    GalleryPreview(const std::string &path, std::function<void()> enlarge) : ui::ImageView(path)
     {
+        m_button = addChild<ScreenshotButton>();
+        m_button->onClicked = std::move(enlarge);
+
         // Decode once at the largest preview size, even during a live resize.
         setSourceSize({560, MaxHeight});
         setFillMode(FillMode::PreserveAspectFit);
@@ -585,7 +608,15 @@ class GalleryPreview : public ui::ImageView
         return std::clamp(std::round(width * 9 / 16), 205.0, MaxHeight);
     }
 
+  protected:
+    void layout() override
+    {
+        ui::ImageView::layout();
+        m_button->setGeometry(localRect());
+    }
+
   private:
+    ScreenshotButton *m_button;
     static constexpr double MaxHeight = 270;
 };
 
@@ -4032,24 +4063,63 @@ class AppStore
         }
     }
 
-    void screenshotDialog(const J &shot, const std::string &name)
+    void screenshotDialog(const J::Array &shots, size_t index, const std::string &name)
     {
         m_imageViewer = std::make_unique<ui::DialogWindow>(&m_window, name + " — Screenshot", 900);
-
-        auto *content = m_imageViewer->setContent<ui::Column>();
+        auto *viewer = m_imageViewer.get();
+        auto *content = viewer->setContent<ui::Column>();
         content->setMargins(ui::Margins::all(18));
         content->setSpacing(12);
 
-        auto *image = content->addChild<ui::ImageView>(str(shot, "path"));
+        auto *image = content->addChild<ui::ImageView>(str(shots[index], "path"));
         image->setFillMode(ui::ImageView::FillMode::PreserveAspectFit);
         size(image, -1, 450, true);
 
-        if (!str(shot, "caption").empty())
-            label(content, str(shot, "caption"), 12, 400, true);
+        // The search may refresh behind the dialog. Its controls own a
+        // separate position and never call back into the original panel.
+        auto *controls = screenshotControls(content, image, shots, std::make_shared<size_t>(index), viewer->window());
+        auto *close = controls->addChild<ui::Button>("Close");
+        close->onClicked = [viewer] { viewer->close(); };
+        viewer->window()->addShortcut(ui::NoModifier, ui::key::Escape, close->onClicked);
+        viewer->show();
+    }
 
-        auto *close = content->addChild<ui::Button>("Close");
-        close->onClicked = [this] { m_imageViewer->close(); };
-        m_imageViewer->show();
+    static ui::Row *screenshotControls(ui::Column *panel, ui::ImageView *image, const J::Array &shots,
+                                       std::shared_ptr<size_t> current, ui::Window *viewer = nullptr)
+    {
+        auto *caption = label(panel, str(shots[*current], "caption"), 11, 400, true);
+        caption->setMaximumLineCount(3);
+        auto *controls = panel->addChild<ui::Row>();
+        controls->setSpacing(8);
+        size(controls, -1, -1, true);
+
+        auto *previous = controls->addChild<ui::Button>("‹");
+        previous->setToolTip("Previous screenshot");
+        auto *count = label(controls, "", 11);
+        size(count);
+        auto *next = controls->addChild<ui::Button>("›");
+        next->setToolTip("Next screenshot");
+        controls->addStretch();
+        previous->setEnabled(shots.size() > 1);
+        next->setEnabled(shots.size() > 1);
+
+        auto update = [image, caption, count, current, shots](size_t index)
+        {
+            *current = index;
+            image->setSource(str(shots[index], "path"));
+            caption->setText(str(shots[index], "caption"));
+            count->setText(std::to_string(index + 1) + " / " + std::to_string(shots.size()));
+        };
+        update(*current);
+        previous->onClicked = [current, total = shots.size(), update] { update((*current + total - 1) % total); };
+        next->onClicked = [current, total = shots.size(), update] { update((*current + 1) % total); };
+
+        if (viewer && shots.size() > 1)
+        {
+            viewer->addShortcut(ui::NoModifier, ui::key::Left, previous->onClicked);
+            viewer->addShortcut(ui::NoModifier, ui::key::Right, next->onClicked);
+        }
+        return controls;
     }
 
     void gallery(ui::Column *panel, const J &item)
@@ -4067,46 +4137,12 @@ class AppStore
             return;
         }
 
-        auto *image = panel->addChild<GalleryPreview>(str(shots[0], "path"));
-
-        auto *caption = label(panel, str(shots[0], "caption"), 11, 400, true);
-        caption->setMaximumLineCount(3);
-
-        auto *controls = panel->addChild<ui::Row>();
-        controls->setSpacing(8);
-        size(controls, -1, -1, true);
         auto current = std::make_shared<size_t>(0);
-
-        auto *previous = controls->addChild<ui::Button>("‹");
-        previous->setToolTip("Previous screenshot");
-
-        auto *count = label(controls, "1 / " + std::to_string(shots.size()), 11);
-        size(count, -1, -1, true);
-
-        auto *next = controls->addChild<ui::Button>("›");
-        next->setToolTip("Next screenshot");
-        previous->setEnabled(shots.size() > 1);
-        next->setEnabled(shots.size() > 1);
-
-        auto update = [image, caption, count, current, shots]
-        {
-            image->setSource(str(shots[*current], "path"));
-            caption->setText(str(shots[*current], "caption"));
-            count->setText(std::to_string(*current + 1) + " / " + std::to_string(shots.size()));
-        };
-        previous->onClicked = [current, shots, update]
-        {
-            *current = (*current + shots.size() - 1) % shots.size();
-            update();
-        };
-        next->onClicked = [current, shots, update]
-        {
-            *current = (*current + 1) % shots.size();
-            update();
-        };
-
+        auto open = [this, current, shots, name = str(item, "name")] { screenshotDialog(shots, *current, name); };
+        auto *image = panel->addChild<GalleryPreview>(str(shots.front(), "path"), open);
+        auto *controls = screenshotControls(panel, image, shots, current);
         auto *enlarge = controls->addChild<ui::Button>("Enlarge…");
-        enlarge->onClicked = [this, current, shots, item] { screenshotDialog(shots[*current], str(item, "name")); };
+        enlarge->onClicked = std::move(open);
     }
 
     void openPermissions(const J &item)
