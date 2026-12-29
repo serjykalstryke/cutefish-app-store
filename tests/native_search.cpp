@@ -1,3 +1,4 @@
+#include <fstream>
 #define main cutefish_app_store_program_main
 #include "../src/main.cpp"
 #undef main
@@ -18,7 +19,7 @@ int main(int argc,char** argv){
     isolatePreferences("native_search");
  const bool live=argc>1 && std::string(argv[1])=="--live";
  const auto fixture=std::filesystem::absolute("work/search-fixture");std::filesystem::create_directories(fixture);std::filesystem::create_directories("outputs");
- if(!live){auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SEARCH_FIXTURE_DIR",fixture.c_str(),1);for(auto file:{"launch.json","plan.json"})std::filesystem::remove(fixture/file);}
+ if(!live){auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SEARCH_FIXTURE_DIR",fixture.c_str(),1);for(auto file:{"launch.json","plan.json","detail-requests.log","duplicate-complete"})std::filesystem::remove(fixture/file);}
  ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& w=store.window();w.grab();
  auto* search=find<ui::SearchField>(w.contentView(),[](auto*){return true;});assert(search);search->setText(live?"firefox":"example");search->onAccepted();
  base::Timer poll(&app.loop());int stage=0,ticks=0;
@@ -32,6 +33,27 @@ int main(int argc,char** argv){
     assert(w.grab().savePng("outputs/app-store-unified-search.png"));std::cout<<"Live Firefox application card and provider choices rendered.\n";app.quit();
    }return;
   }
+  if(!live && std::getenv("APP_STORE_DUPLICATE_FIXTURE")){
+   if(std::filesystem::exists(fixture/"duplicate-complete")
+      && choices(root) && text(root,"snap Publisher")
+      && !text(root,"Loading app details…")){
+    if(stage==0){stage=ticks;return;}
+    if(ticks-stage<15)return;
+
+    std::ifstream requests(fixture/"detail-requests.log");
+    assert(requests.is_open());
+
+    std::string line;
+    int count=0;
+    while(std::getline(requests,line))++count;
+
+    assert(count==1);
+    std::cout<<"Duplicate snapshots preserved one detail request.\n";
+    app.quit();
+   }
+   return;
+  }
+
   if(!live && std::getenv("APP_STORE_PROGRESSIVE_FIXTURE")){
    auto* other=find<AppRow>(root,[](auto* row){return text(row,"Other App");});
    if(stage==0 && other && !choices(root)){

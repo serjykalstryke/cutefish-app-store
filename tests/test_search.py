@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import threading
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('backend', Path(__file__).parents[1] / 'backend/app_store_backend.py')
@@ -163,6 +164,56 @@ class SearchTests(unittest.TestCase):
             result = b.listing({'mode': 'search', 'query': 'firefox'})
         self.assertEqual(result['items'][0]['name'], 'Firefox')
         self.assertEqual(result['warnings'], ['snap: offline'])
+
+
+    def test_debian_search_operations_execute_concurrently(self):
+        barrier = threading.Barrier(3)
+
+        def run(args, **kwargs):
+            self.assertIn("search", args)
+            barrier.wait(timeout=5)
+            return "firefox - Mozilla web browser\n"
+
+        def installed():
+            barrier.wait(timeout=5)
+            return []
+
+        def metadata():
+            barrier.wait(timeout=5)
+            return {}
+
+        with patch.object(b, "run", side_effect=run), \
+             patch.object(b, "dpkg_installed", side_effect=installed), \
+             patch.object(b, "appstream", side_effect=metadata):
+            result = b.deb_search("firefox")
+
+        self.assertEqual(result[0]["id"], "firefox")
+
+    def test_flatpak_search_operations_execute_concurrently(self):
+        barriers = {
+            scope: threading.Barrier(4)
+            for scope in ("user", "system")
+        }
+
+        def run(args, **kwargs):
+            if "--default-arch" in args:
+                return "x86_64\n"
+
+            scope = "user" if "--user" in args else "system"
+            barriers[scope].wait(timeout=5)
+            return ""
+
+        def metadata(scope, arch):
+            self.assertEqual(arch, "x86_64")
+            barriers[scope].wait(timeout=5)
+            return {}
+
+        with patch.object(b.shutil, "which", return_value="/usr/bin/flatpak"), \
+             patch.object(b, "run", side_effect=run), \
+             patch.object(b, "flatpak_appstream", side_effect=metadata):
+            result = b.flatpak_items("firefox")
+
+        self.assertEqual(result, [])
 
 
 class ApplicationIdentityTests(unittest.TestCase):

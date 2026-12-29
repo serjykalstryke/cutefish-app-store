@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.10.0 — 2026-12-28
+
+### Performance
+
+- Persist parsed AppStream metadata across application launches.
+- Invalidate cached metadata when its source changes.
+- Bound metadata cache storage and reclaim expired entries.
+- Run independent Debian and Flatpak catalog operations concurrently.
+- Load featured application providers concurrently.
+- Reduce search debounce from 450 ms to 250 ms.
+- Avoid redundant catalog rendering and detail requests.
+- Improve cancellation of background catalog and artwork requests.
+- Add opt-in backend performance diagnostics.
+
+### Reliability
+
+- Reject packages built with incorrect installation paths.
+- Expand cache, concurrency, search and packaging regression coverage.
+- Preserve existing package identities, provider support and search ranking.
+
+### Validation
+
+Controlled Debian 13 benchmarks measured approximately:
+
+- 47.5% lower Flatpak search latency.
+- 34.7% lower Debian search latency.
+- 62.3% lower warm featured application loading latency.
+
+The optimized application was also validated interactively
+in the Cutefish desktop VM.
+
+
 ## 0.9.2 — 2026-12-27
 
 - Add a subtle divider between the translucent sidebar and the main content.

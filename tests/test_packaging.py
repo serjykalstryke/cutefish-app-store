@@ -18,7 +18,20 @@ class PackagingTests(unittest.TestCase):
         cls.temp=tempfile.TemporaryDirectory();cls.root=Path(cls.temp.name)
         cls.source=cls.root/'main.cpp'
         cls.source.write_text('#include <iostream>\nint main(){std::cout << "fixture" << std::endl;}\n')
+        fixture = (
+            '#include <iostream>\n'
+            'int main(){std::cout << "fixture" '
+            '<< "/usr/libexec/cutefish-app-store/app_store_backend.py" '
+            '<< "/usr/share/cutefish-app-store/branding.json" '
+            '<< std::endl;}\n'
+        )
+        cls.source.write_text(fixture)
         cls.build(cls.source,'shared')
+        wrong_prefix = cls.root/'wrong-prefix.cpp'
+        wrong_prefix.write_text(
+            fixture.replace('/usr/', '/usr/local/')
+        )
+        cls.build(wrong_prefix, 'wrong-prefix')
         cls.build(cls.source,'static','-static-libstdc++')
         library=cls.root/'helper.cpp';library.write_text('extern "C" void missing(); extern "C" void helper(){missing();}\n')
         subprocess.run(['g++','-fPIC','-shared',str(library),'-Wl,-soname,libfixture.so','-o',str(cls.root/'libfixture.so')],check=True,capture_output=True)
@@ -29,7 +42,7 @@ class PackagingTests(unittest.TestCase):
     def tearDownClass(cls):cls.temp.cleanup()
     @classmethod
     def build(cls,source,name,*flags):
-        subprocess.run(['g++',str(source),'-o',str(cls.root/name),*flags],check=True,capture_output=True)
+        subprocess.run(['g++',str(source),'-o',str(cls.root/name),*flags],check=True)
     def check(self,name):
         return subprocess.run([sys.executable,str(SCRIPT),str(self.root/name),'--check-only'],capture_output=True,text=True)
     def test_shared_runtime_passes_without_writing_package(self):
@@ -83,6 +96,11 @@ class PackagingTests(unittest.TestCase):
             for key in ('Exec', 'TryExec'):
                 self.assertEqual(root/monitor['Desktop Entry'][key].lstrip('/'), backend/'update_indicator.py')
             self.assertTrue((backend/'update_indicator.py').is_file())
+
+    def test_wrong_installation_prefix_is_rejected(self):
+        result = self.check('wrong-prefix')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('incorrect compiled installation path', result.stderr)
 
     def test_wrong_architecture_is_rejected(self):
         binary = self.root/'shared'
