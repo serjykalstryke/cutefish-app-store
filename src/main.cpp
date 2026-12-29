@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
@@ -28,6 +29,7 @@
 #include <base/url.h>
 #include <ui/application.h>
 #include <ui/button.h>
+#include <ui/cell_layout.h>
 #include <ui/combo_box.h>
 #include <ui/color_provider.h>
 #include <ui/dialog_window.h>
@@ -564,6 +566,29 @@ class UpdateOperation : public ui::DialogWindow
     ui::DialogButton *m_close;
 };
 
+class GalleryPreview : public ui::ImageView
+{
+  public:
+    explicit GalleryPreview(const std::string &path) : ui::ImageView(path)
+    {
+        // Decode once at the largest preview size, even during a live resize.
+        setSourceSize({560, MaxHeight});
+        setFillMode(FillMode::PreserveAspectFit);
+        setCornerRadius(10);
+        size(this, -1, -1, true);
+    }
+
+    double heightForWidth(double width) const override
+    {
+        // Reserve a stable 16:9 slot while artwork loads or changes. Keep
+        // the controls and description within reach on wider windows.
+        return std::clamp(std::round(width * 9 / 16), 205.0, MaxHeight);
+    }
+
+  private:
+    static constexpr double MaxHeight = 270;
+};
+
 class AppRow : public ui::Button
 {
   public:
@@ -1065,16 +1090,29 @@ class AppStore
         m_updateAll->setEnabled(false);
         m_updateAll->onClicked = [this] { prepareAllUpdates(); };
 
-        auto *workspace = main->addChild<ui::Row>();
+        auto *workspace = main->addChild<ui::RowLayout>();
         workspace->setSpacing(18);
         size(workspace, -1, -1, true, true);
 
+        // Preserve the original split at 1000 px. At the default 1200 px,
+        // the two panes share 938 px after the sidebar, margins and gap.
+        ui::LayoutHints resultsHints;
+        resultsHints.fillWidth = true;
+        resultsHints.fillHeight = true;
+        resultsHints.minimumWidth = 326;
+        resultsHints.preferredWidth = 378;
         m_list = workspace->addChild<ui::ScrollView>();
-        size(m_list, -1, -1, true, true);
+        m_list->setLayoutHints(resultsHints);
         m_list->onScrolled = [this] { m_iconDebounce.start(80ms); };
 
+        ui::LayoutHints detailHints;
+        detailHints.fillWidth = true;
+        detailHints.fillHeight = true;
+        detailHints.minimumWidth = 412;
+        detailHints.preferredWidth = 560;
+        detailHints.maximumWidth = 600;
         m_detail = workspace->addChild<ui::ScrollView>();
-        size(m_detail, 412, -1, false, true);
+        m_detail->setLayoutHints(detailHints);
 
         m_warnings = label(main, "", 11, 400, true);
         m_warnings->setMaximumLineCount(3);
@@ -4029,10 +4067,7 @@ class AppStore
             return;
         }
 
-        auto *image = panel->addChild<ui::ImageView>(str(shots[0], "path"));
-        image->setFillMode(ui::ImageView::FillMode::PreserveAspectFit);
-        image->setCornerRadius(10);
-        size(image, -1, 205, true);
+        auto *image = panel->addChild<GalleryPreview>(str(shots[0], "path"));
 
         auto *caption = label(panel, str(shots[0], "caption"), 11, 400, true);
         caption->setMaximumLineCount(3);

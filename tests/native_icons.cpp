@@ -26,6 +26,7 @@ int main(int argc,char** argv){
     if(live){auto* source=findView<ui::ComboBox>(window.contentView(),[](auto* c){return c->items().size()==5;});assert(source);source->setCurrentIndex(mode=="--snap"?3:4);}
     search(live?(mode=="--snap"?"firefox":"obsidian"):"old");
     base::Timer poll(&app.loop());int stage=0,ticks=0;ui::ScrollView* list=nullptr;
+    ui::PointF scrolledPosition;
     poll.onTimeout=[&]{
         if(++ticks>350){std::cerr<<"Timed out at icon stage "<<stage<<"\n";app.quit(1);return;}
         window.grab();auto* root=window.contentView();
@@ -49,6 +50,21 @@ int main(int argc,char** argv){
         }else if(stage==3){
             auto* offscreen=findView<AppRow>(root,[](auto* r){return text(r,"new App 30");});if(!loaded(offscreen))return;
             assert(window.grab().savePng("work/icons-fixture/lazy-icons.png"));
+            scrolledPosition = list->scrollPosition();
+            assert(scrolledPosition.y > 0);
+            click(window, offscreen);
+            stage = 4;
+        }
+        else if (stage == 4 && text(root, "Identifier  new-30"))
+        {
+            // Switching apps and resizing the panes must keep the same result in view.
+            for (double width : {1200, 1000, 1440, 1200})
+            {
+                window.resize({width, 850});
+                window.grab();
+                assert(list->scrollPosition() == scrolledPosition);
+                assert(text(root, "Identifier  new-30"));
+            }
             std::cout<<"Delayed list artwork, navigation cancellation, batch limits and loading on scroll passed.\n";app.quit();
         }
     };

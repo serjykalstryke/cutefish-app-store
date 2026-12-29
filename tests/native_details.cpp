@@ -22,6 +22,37 @@ static void click(ui::Window& window,ui::View* view) {
     }
     window.grab();auto point=view->mapToWindow({view->geometry().width/2,view->geometry().height/2});ui::TestInput::click(window,point);
 }
+
+static void checkPaneSizes(ui::Window &window, ui::ImageView *preview)
+{
+    auto *root = window.contentView();
+    auto *row = findView<AppRow>(root, [](auto *) { return true; });
+    auto *details = findView<ui::ScrollView>(root, [](auto *view) { return findLabel(view, "Screenshots"); });
+    assert(row && details);
+
+    const auto original = window.size();
+    assert(row->geometry().width == 378);
+    assert(details->geometry().width == 560);
+    assert(preview->geometry().width == 520);
+    assert(preview->geometry().height == 270);
+
+    window.resize({1000, 700});
+    window.grab();
+    assert(row->geometry().width == 326);
+    assert(details->geometry().width == 412);
+    assert(preview->geometry().height == 209);
+
+    window.resize({1440, 900});
+    window.grab();
+    assert(row->geometry().width == 578);
+    assert(details->geometry().width == 600);
+    assert(preview->geometry().height == 270);
+
+    window.resize(original);
+    window.grab();
+    assert(details->geometry().width == 560);
+}
+
 int main(int argc,char** argv) {
     isolatePreferences("native_details");
     bool live=argc>1 && std::string(argv[1])=="--live";
@@ -50,6 +81,7 @@ int main(int argc,char** argv) {
             auto* image=findView<ui::ImageView>(root,[](auto* view){return view->status()==ui::ImageView::Status::Ready;});
             if(!image)return;
             if(live){assert(window.grab().savePng("outputs/app-details.png"));std::cout<<"Live Firefox details, publisher, icon and screenshot rendered.\n";app.quit();return;}
+            checkPaneSizes(window, image);
             assert(findLabel(root,"Open"));assert(findLabel(root,"Remove"));assert(findLabel(root,"1 / 2"));
             click(window,findLabel(root,"Open"));stage=1;
         } else if(stage==1 && std::filesystem::exists("work/details-fixture/launch.json")){
