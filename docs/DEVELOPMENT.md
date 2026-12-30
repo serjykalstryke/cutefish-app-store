@@ -6,6 +6,34 @@ configured. The `cutefish-toolkit` package includes the headers, shared
 libraries, and CMake configuration for the native C++20 interface. Use
 the system compiler and run commands from the repository root after cloning.
 
+## Publishing the community archive
+
+Push a stable `vX.Y.Z` tag on a reviewed main commit. Wait for **Native Debian
+packages** to finish. Publish exactly those two native packages alongside
+`SHA256SUMS` (two sha256sum lines in amd64, arm64 order). The published release
+event dispatches **Publish signed App Store repository** on `main`. If a release
+is created using the workflow token, dispatch the publisher explicitly.
+
+```sh
+gh workflow run publish-apt.yml --ref main
+```
+
+The publisher checks the latest stable tag against main history. Before signing
+it compares each package byte for byte with the successful tag build. The
+`apt-signing` environment contains only `APT_SIGNING_SUBKEY` and permits the
+`main` branch. Limit changes to workflows on that branch to trusted maintainers.
+The signing subkey expires on 2028-12-29 UTC. Ship a refreshed public key
+to installed clients before switching signing keys. Keep the primary key,
+passphrase and revocation certificate in secure backups outside the repository.
+
+To sign locally, set `GNUPGHOME` to the dedicated signing key directory and run
+`python3 scripts/apt_repository.py X.Y.Z packages site --sign` with both verified
+packages and their checksums in `packages/`. Attach `site/apt/dists/stable/InRelease`
+to the release before publishing. The publisher then verifies the supplied
+signature against the bundled key and reconstructs both indexes without using
+the hosted subkey. A mismatch fails publication. GitHub Pages uses the
+`github-pages` environment on main and serves only the public archive.
+
 ## Build
 
 ```sh
@@ -30,7 +58,7 @@ operations disabled, run `./build/cutefish-app-store --preview`.
 
 ```sh
 python3 scripts/package.py build/cutefish-app-store
-sudo apt install "./cutefish-app-store_0.12.1_$(dpkg --print-architecture).deb"
+sudo apt install "./cutefish-app-store_0.13.0_$(dpkg --print-architecture).deb"
 sudo apt update
 ```
 

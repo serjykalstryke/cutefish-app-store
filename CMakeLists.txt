@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(cutefish-app-store VERSION 0.12.1 LANGUAGES CXX)
+project(cutefish-app-store VERSION 0.13.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 find_package(CutefishToolkit REQUIRED)
@@ -15,6 +15,7 @@ install(
     PROGRAMS
         backend/app_store_backend.py
         backend/debian_sources_helper.py
+        backend/store_updates.py
         backend/update_indicator.py
     DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/cutefish-app-store)
 
@@ -95,6 +96,7 @@ if(APP_STORE_BUILD_NATIVE_TEST)
     target_link_libraries(cutefish-app-store-native-smoke PRIVATE Cutefish::Toolkit Cutefish::ToolkitBase)
 endif()
 
+install(FILES data/cutefish-app-store-archive-keyring.asc DESTINATION ${CMAKE_INSTALL_DATADIR}/keyrings)
 install(FILES data/branding.json DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-app-store)
 
 install(FILES backend/debian_releases.py DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/cutefish-app-store)

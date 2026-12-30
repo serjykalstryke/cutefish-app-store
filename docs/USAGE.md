@@ -18,6 +18,25 @@ the package for the other architecture if you didn’t download it. If your file
 is missing from the output or the check fails, download both files again
 before continuing.
 
+## Update App Store
+
+1. Install 0.13.0 or newer from the [release page](https://github.com/serjykalstryke/cutefish-app-store/releases/latest).
+2. Open App Store normally. Choose **Enable Updates** and approve the administrator prompt.
+   **Not Now** keeps the community source off. You can decide later under
+   **Settings → Software Sources → App Store Updates**.
+3. Choose **Installed → Check for Updates** for subsequent releases.
+   Use **Update** on App Store or include it in **Update All**. Review and approve
+   the changes. Choose **Restart App Store** after installation or **Later** to
+   use the new version next time you open it.
+
+Enabling the source runs an initial check. [Daily or weekly checks](#schedule-checks)
+remain optional. App Store does not automatically install updates. Other system
+package tools can also see the source and follow their own update policies.
+
+To stop receiving community releases, choose **Disable…** under **App Store Updates**.
+This keeps the installed version and your preferences. The
+[source and trust settings](SOURCES.md#app-store-updates) apply to all users.
+
 ## Find and install an app
 
 In a narrow window, the sidebar moves to a row of tabs at the top.

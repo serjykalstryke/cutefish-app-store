@@ -101,6 +101,16 @@ class Preferences
             error);
     }
 
+    bool storeUpdatesOffered() const
+    {
+        return m_data["store_updates_offered"].toBool();
+    }
+
+    bool rememberStoreUpdatesOffer(std::string &error)
+    {
+        return save([](Json &next) { next.insert("store_updates_offered", true); }, error);
+    }
+
     static const std::vector<std::string> &updateCheckIntervals()
     {
         static const std::vector<std::string> intervals = {"off", "daily", "weekly"};

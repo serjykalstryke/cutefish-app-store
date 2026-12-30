@@ -16,7 +16,7 @@
 
 ## Install
 
-App Store [0.12.1][release] runs on Debian 13 with the Cutefish desktop.
+App Store [0.13.0][release] runs on Debian 13 with the Cutefish desktop.
 Previously known as Cutefish App Center, the renamed package is designed
 to replace existing installations while preserving user preferences.
 Make sure the [Cutefish APT repository][apt] is enabled so APT can install
@@ -35,12 +35,20 @@ folder and run
 arch=$(dpkg --print-architecture)
 sudo apt update
 sudo apt install \
-  "./cutefish-app-store_0.12.1_$arch.deb"
+  "./cutefish-app-store_0.13.0_$arch.deb"
 sudo apt update
 ```
 
 The second `apt update` fetches the Debian app catalog and icons. Open
 **App Store** from the application launcher or run `cutefish-app-store`.
+
+### Keep App Store up to date
+
+If you're upgrading from 0.12.1 or earlier, install this release manually once.
+Choose **Enable Updates** when you open App Store, or enable **App Store Updates**
+later in **Settings → Software Sources**. This adds the project's signed community
+APT source for all users with administrator approval. Future releases appear under
+**Installed → Check for Updates**. [How updates work](docs/USAGE.md#update-app-store).
 
 ## Choose where an app comes from
 
@@ -85,10 +93,10 @@ or read the [contribution guidelines](CONTRIBUTING.md) and
 
 An independent community project by David Stinnett · [BSD 3-Clause License](LICENSE)
 
-[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.12.1
+[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.13.0
 [apt]: https://github.com/cutefishos/packaging#apt-repository
-[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.12.1/cutefish-app-store_0.12.1_amd64.deb
-[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.12.1/cutefish-app-store_0.12.1_arm64.deb
-[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.12.1/SHA256SUMS
+[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.13.0/cutefish-app-store_0.13.0_amd64.deb
+[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.13.0/cutefish-app-store_0.13.0_arm64.deb
+[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.13.0/SHA256SUMS
 [sources]: docs/screenshots/software-sources.png
 [review]: docs/screenshots/install-review.png

@@ -75,6 +75,13 @@ class PackagingTests(unittest.TestCase):
             backend = root/'usr/libexec'/package
             self.assertTrue((root/'usr/bin'/package).is_file())
             self.assertTrue((backend/'app_store_backend.py').is_file())
+            self.assertTrue((backend/'store_updates.py').stat().st_mode & 0o111)
+            key = share/'keyrings/cutefish-app-store-archive-keyring.asc'
+            self.assertTrue(key.read_bytes().startswith(b'-----BEGIN PGP PUBLIC KEY BLOCK-----'))
+            self.assertNotIn(b'PRIVATE KEY', key.read_bytes())
+            self.assertFalse((root/'etc/apt').exists())
+            subprocess.run(['dpkg-deb', '-e', deb, root/'control'], check=True)
+            self.assertTrue((root/'control/prerm').stat().st_mode & 0o111)
             brand = json.loads((share/package/'branding.json').read_text())
             self.assertEqual(brand['display_name'], 'App Store')
             self.assertEqual(brand['sidebar_name'], 'App Store')

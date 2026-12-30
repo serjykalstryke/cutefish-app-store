@@ -8,7 +8,7 @@ state=root/'source-state.json';enabled=json.loads(state.read_text()) if state.ex
 source=dict(source='deb',id='debian-main',name='Debian main',display_name='Debian main',scope='system',enabled=enabled)
 item=dict(source='snap',id='example',name='Example',scope='system',channel='latest/stable',installed=True,summary='A test application',icon='application-x-executable')
 if r['op']=='discover':result=dict(items=[],warnings=[])
-elif r['op']=='sources':result=dict(providers=[dict(id='deb',name='Native (Debian)',installed=True,available=True),dict(id='flatpak',name='Flatpak',installed=True,available=True),dict(id='snap',name='Snap',installed=False,available=False)],repositories=[source,dict(source='flatpak',id='flathub',display_name='Flathub',display_url='https://dl.flathub.org/repo/',scope='system',enabled=True,verified=True,installed_count=2)])
+elif r['op']=='sources':result=dict(store_updates=dict(enabled=False),providers=[dict(id='deb',name='Native (Debian)',installed=True,available=True),dict(id='flatpak',name='Flatpak',installed=True,available=True),dict(id='snap',name='Snap',installed=False,available=False)],repositories=[source,dict(source='flatpak',id='flathub',display_name='Flathub',display_url='https://dl.flathub.org/repo/',scope='system',enabled=True,verified=True,installed_count=2)])
 elif r['op']=='plan_source':
  (root/'source-plan.json').write_text(json.dumps(r));result=dict(plan=dict(target=r['target'],action=r['action'],title='Review '+r['action']+' '+r['target']['id'],note='Private source fixture review',fingerprint='a'*64))
 elif r['op']=='apply_source':

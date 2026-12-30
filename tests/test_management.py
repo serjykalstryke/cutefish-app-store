@@ -147,6 +147,28 @@ class ManagementTests(unittest.TestCase):
   with patch.object(b,'prepare_all_updates',return_value=approved),patch.object(b,'PackageKit',return_value=pk),patch.object(b,'dpkg_installed',return_value=[deb('demo:arm64',architecture='arm64',version='2')]):result=b.apply_all_updates(approved)
   self.assertEqual(pk.transaction.call_args_list[-1].args,('UpdatePackages','(tas)',(2,['demo;2;arm64;repo'])))
   self.assertTrue(result['restart']);self.assertEqual(result['errors'],[])
+  self.assertNotIn('app_store_updated', result)
+ def test_store_restart_requires_a_verified_update_and_survives_a_later_failure(self):
+  package_id = 'cutefish-app-store;2;amd64;repo'
+  store = deb('cutefish-app-store', version='2')
+  changes = [dict(info='updating', id=package_id)]
+  approved = plan([group(targets=[package_id], changes=changes), group('flatpak', targets=[])])
+  pk = Mock()
+  pk.transaction.side_effect = [(changes, []), ([], [])]
+  with patch.object(b, 'prepare_all_updates', return_value=approved), patch.object(b, 'PackageKit', return_value=pk), patch.object(b, 'dpkg_installed', return_value=[store]), patch.object(b, 'flatpak_update_group', side_effect=b.AppStoreError('offline')):
+   result = b.apply_all_updates(approved)
+  self.assertTrue(result['app_store_updated'])
+  self.assertFalse(result['restart'])
+  self.assertEqual(result['completed'], ['deb'])
+  self.assertIn('offline', result['message'])
+  single = dict(target=store, action='update')
+  pk.transaction.side_effect = None
+  pk.transaction.return_value = ([], [])
+  with patch.object(b, 'pk_args', return_value=(pk, 'UpdatePackages', '(tas)', (2, [package_id]))), patch.object(b, 'dpkg_installed', return_value=[store]):
+   self.assertTrue(b.apply_software_plan(single, [])['app_store_updated'])
+   store['version'] = '1'
+   with self.assertRaisesRegex(b.AppStoreError, 'did not install'):
+    b.apply_software_plan(single, [])
  def test_successful_packagekit_reply_with_no_version_change_fails_bulk_and_single_update(self):
   g=group();approved=plan([g]);pk=Mock()
   pk.transaction.side_effect=[(g['changes'],[]),([],[])]

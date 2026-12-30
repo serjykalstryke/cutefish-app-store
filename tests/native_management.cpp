@@ -117,9 +117,24 @@ int main(int argc,char** argv){
     assert(text(content,"Completed"));assert(text(content,"Not attempted"));assert(text(content,"Authentication was cancelled."));
     assert(text(content,"A system restart is required."));
     assert(dialog->grab().savePng("work/management-fixture/update-result.png"));
-    click(*dialog,text(content,"Close"));stage=12;break;
+    click(*dialog, text(content, "Close"));
+    stage = 111;
+    break;
    }
-  }else if(stage==12 && all && all->isEnabled() && contains(root,"Software changed since this check")){
+  }
+  else if (stage == 111)
+  {
+      for (auto *dialog : app.windows())
+      {
+          if (dialog == &window || !text(dialog->contentView(), "Restart App Store"))
+              continue;
+
+          click(*dialog, text(dialog->contentView(), "Later"));
+          stage = 12;
+          break;
+      }
+  }
+  else if(stage==12 && all && all->isEnabled() && contains(root,"Software changed since this check")){
    std::filesystem::remove(fixture/"check.json");
    std::ofstream(fixture/"fail-source")<<"offline";click(window,text(root,"Update History"));stage=13;
   }else if(stage==13){

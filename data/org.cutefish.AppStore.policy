@@ -8,4 +8,10 @@
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/cutefish-app-store/debian_sources_helper.py</annotate>
   </action>
+  <action id="org.cutefish.app-store.manage-store-updates">
+    <description>Configure App Store updates</description>
+    <message>Authentication is required to change the signed community App Store source for all users.</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/cutefish-app-store/store_updates.py</annotate>
+  </action>
 </policyconfig>

@@ -65,7 +65,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.12.1"
+#define APP_STORE_VERSION "0.13.0"
 #endif
 
 static J branding()
@@ -1414,6 +1414,23 @@ class AppStore
         m_window.show();
     }
 
+    void offerStoreUpdates()
+    {
+        if (m_preview || m_busy || !m_preferences.error().empty() || m_preferences.storeUpdatesOffered())
+            return;
+
+        // Only the distribution package ships the key and the authorized helper at these paths.
+        if (access("/usr/share/keyrings/cutefish-app-store-archive-keyring.asc", R_OK) != 0 ||
+            access("/usr/libexec/cutefish-app-store/store_updates.py", X_OK) != 0 ||
+            access("/etc/apt/sources.list.d/cutefish-app-store.sources", F_OK) == 0 ||
+            access("/etc/apt/preferences.d/cutefish-app-store.pref", F_OK) == 0)
+            return;
+
+        std::string error;
+        if (m_preferences.rememberStoreUpdatesOffer(error))
+            reviewStoreUpdates(true, true);
+    }
+
     ui::Window &window()
     {
         return m_window;
@@ -2360,6 +2377,33 @@ class AppStore
                 });
     }
 
+    void offerStoreRestart(const std::string &notice = {})
+    {
+        std::string text = "Restart App Store to use the new version.";
+        if (!notice.empty())
+            text += "\n" + notice;
+
+        m_message = std::make_unique<ui::ConfirmDialog>(&m_window, "App Store updated", text);
+        m_message->setCancelText("Later");
+        m_message->setConfirmText("Restart App Store");
+        m_message->onAccepted = [this]
+        {
+            m_app.loop().post(
+                [this]
+                {
+                    if (m_mutating || m_transactionProcess)
+                    {
+                        message("App Store updated", "Finish the current operation before reopening App Store.");
+                        return;
+                    }
+
+                    execl("/usr/bin/cutefish-app-store", "cutefish-app-store", static_cast<char *>(nullptr));
+                    message("App Store updated", "Please close and reopen App Store from the launcher.");
+                });
+        };
+        m_message->show();
+    }
+
     void applyAllUpdates(const J &plan)
     {
         if (m_busy)
@@ -2372,8 +2416,11 @@ class AppStore
             m_updatesLoaded = false;
             m_variants.clear();
             refresh();
+            if (m_storeUpdated)
+                m_app.loop().post([this] { offerStoreRestart(); });
         };
 
+        m_storeUpdated = false;
         m_updateOperation->show();
 
         request(
@@ -2381,6 +2428,7 @@ class AppStore
             [this](const J &result)
             {
                 m_restartRequired = m_restartRequired || result["restart"].toBool();
+                m_storeUpdated = result["app_store_updated"].toBool();
                 m_updateOperation->finish(result);
             },
             true, [this](const J &event) { m_updateOperation->update(event); },
@@ -3009,6 +3057,89 @@ class AppStore
                 });
     }
 
+    void reviewStoreUpdates(bool enable, bool firstLaunch = false)
+    {
+        const auto title = enable ? "Get updates for App Store?" : "Disable App Store updates?";
+        m_review = std::make_unique<StoreDialog>(&m_window, title, 510);
+        auto *body = m_review->createBody();
+        if (enable)
+        {
+            label(body,
+                  "Enable the signed community source at serjykalstryke.github.io for all users of this computer.", 14,
+                  400, true);
+            label(body, "App Store will check for updates now. You choose when to install them.", 13, 400, true);
+        }
+        else
+        {
+            label(body, "Remove the community APT source for all users. App Store will stay installed.", 14, 400, true);
+        }
+        label(body, "Administrator approval is required. You can change this in Settings → Software Sources.", 13, 400,
+              true);
+
+        auto *actions = body->addChild<ui::Row>();
+        actions->setSpacing(12);
+        actions->addStretch();
+        auto *cancel = actions->addChild<ui::Button>(firstLaunch ? "Not Now" : "Cancel");
+        cancel->onClicked = [this] { m_review->close(); };
+        auto *confirm = actions->addChild<ui::DialogButton>(enable ? "Enable Updates" : "Disable Updates", true);
+        confirm->onClicked = [this, enable]
+        {
+            m_review->close();
+            request(
+                J::object({{"op", "store_updates"}, {"enabled", enable}}),
+                [this, enable](const J &)
+                {
+                    if (enable)
+                        openUpdates(true);
+                    else
+                        loadSources();
+                },
+                true, {},
+                [this](const std::string &error, bool)
+                {
+                    message("App Store updates", error);
+                    refresh();
+                });
+        };
+        m_review->show();
+    }
+
+    void storeUpdatesControl(ui::Column *content)
+    {
+        const auto state = m_sources["store_updates"];
+        if (!state.isObject())
+            return;
+
+        auto *panel = content->addChild<Panel>();
+        panel->setSpacing(10);
+        size(panel, -1, -1, true);
+        auto *row = panel->addChild<ui::Row>();
+        size(row, -1, 38, true);
+        row->setSpacing(10);
+        size(label(row, "App Store Updates", 18, 650, true), -1, -1, true);
+
+        const auto error = str(state, "error");
+        if (!error.empty())
+        {
+            label(panel, error, 13, 400, true);
+            return;
+        }
+
+        const bool enabled = state["enabled"].toBool();
+        const bool incomplete = state["incomplete"].toBool();
+        const bool remove = enabled || incomplete;
+        auto *button = row->addChild<ui::Button>(remove ? "Disable…" : "Enable…");
+        size(button, 112, 36);
+        button->onClicked = [this, remove] { reviewStoreUpdates(!remove); };
+        if (incomplete)
+            label(panel, "Setup is incomplete. Disable the source before enabling it again.", 13, 400, true);
+        else
+            label(panel,
+                  enabled ? "The signed community source is enabled for all users."
+                          : "Get new versions of App Store through Software Updates.",
+                  13, 400, true);
+    }
+
     void prepareSource(const J &target, const std::string &action)
     {
         request(J::object({{"op", "plan_source"}, {"target", target}, {"action", action}}),
@@ -3297,6 +3428,7 @@ class AppStore
             return;
         }
 
+        storeUpdatesControl(content);
         for (const auto &provider : m_sources["providers"].toArray())
         {
             const auto id = str(provider, "id");
@@ -5211,10 +5343,12 @@ class AppStore
                                     text += "\n" + warning;
 
                                 m_status->setText(text);
-                                message(result["setup_pending"].toBool()
-                                            ? "Snap setup incomplete"
-                                            : "Software changes complete",
-                                        text);
+                                if (result["app_store_updated"].toBool())
+                                    offerStoreRestart(text);
+                                else
+                                    message(result["setup_pending"].toBool() ? "Snap setup incomplete"
+                                                                             : "Software changes complete",
+                                            text);
                                 m_restartRequired = m_restartRequired || result["restart"].toBool();
                                 m_libraryLoaded = false;
                                 m_updatesLoaded = false;
@@ -5234,6 +5368,7 @@ class AppStore
     Preferences m_preferences;
     int m_settingsSection = 0;
     bool m_sourcesLoaded = false;
+    bool m_storeUpdated = false;
     J m_sources;
     bool m_preview = false, m_busy = false, m_mutating = false;
     std::string m_mode = "search", m_page = "discover", m_buffer, m_displayName, m_author, m_brandIcon, m_distribution,
@@ -5339,6 +5474,8 @@ int main(int argc, char **argv)
 
     if (!path.empty())
         app.loop().post([&] { store.open(path); });
+    else if (!preview && !updates)
+        app.loop().post([&] { store.offerStoreUpdates(); });
 
     return app.run();
 }
