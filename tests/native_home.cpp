@@ -173,7 +173,7 @@ int main(int argc,char** argv){
         } else if(stage==1 && text(root,"Krita") && text(root,"2 / 2")){
             click(window,text(root,"About"));stage=2;
         } else if(stage==2 && text(root,"Created by")){
-            assert(text(root,"David Stinnett"));assert(text(root,"App Store"));assert(text(root,std::string("Version ")+APP_STORE_VERSION));
+            assert(text(root,"David Stinnett"));assert(text(root,DefaultStoreName));assert(text(root,std::string("Version ")+APP_STORE_VERSION));
             assert(!findView<FeaturedCard>(root,[](auto*){return true;}));
             assert(window.grab().savePng(live?"outputs/app-store-about.png":"work/home-fixture/about.png"));
             click(window,text(root,"Install from File"));stage=3;

@@ -57,6 +57,19 @@ def stage_nord_runtime(binary, root):
         shutil.copyfile(prefix / private / name, dest / name)
     shutil.copytree(prefix / notices, root / 'usr' / notices)
 
+    # Use the branding selected by the same CMake build as the private runtime.
+    for relative in (
+        'usr/share/cutefish-app-store/branding.json',
+        'usr/share/applications/org.cutefish.AppStore.desktop',
+        'usr/share/metainfo/org.cutefish.AppStore.metainfo.xml',
+        'usr/share/polkit-1/actions/org.cutefish.AppStore.policy',
+        'etc/xdg/autostart/org.cutefish.AppStore.UpdateMonitor.desktop',
+    ):
+        shutil.copyfile(prefix.parent / relative, root / relative)
+    brand = json.loads((root / 'usr/share/cutefish-app-store/branding.json').read_text())
+    if brand.get('display_name') != 'AppTorv' or brand.get('sidebar_name') != 'AppTorv':
+        raise SystemExit('Restage the AppTorv preview before packaging.')
+
     app = root / 'usr/bin/cutefish-app-store'
     links = subprocess.check_output(['ldd', '-r', app], text=True, stderr=subprocess.STDOUT,
                                     env=dict(PATH=os.defpath, LC_ALL='C'))
@@ -143,8 +156,10 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  copy(source/'scripts/prerm','DEBIAN/prerm',True)
  # Existing Store versions read the candidate package description from APT.
- notes=json.loads((source/'data/branding.json').read_text())['release_notes']
+ notes=json.loads((root/'usr/share/cutefish-app-store/branding.json').read_text())['release_notes']
  notes=textwrap.fill(notes, width=76, initial_indent=' ', subsequent_indent=' ')
+ summary = 'AppTorv software manager for Linux' if args.nord_preview else 'Native software manager for the current Cutefish desktop'
+ platform = 'Linux' if args.nord_preview else 'Cutefish'
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
 Version: {version}
 Architecture: {arch}
@@ -157,11 +172,11 @@ Priority: optional
 Installed-Size: {size}
 Depends: {runtime}, python3, python3-gi, libglib2.0-bin, xdg-utils, xdg-user-dirs, squashfs-tools, util-linux, packagekit, libpackagekit-glib2-18, appstream (>= 1.0), gir1.2-appstream-1.0, gir1.2-flatpak-1.0 (>= 1.14), apt-config-icons, pkexec, debian-archive-keyring, ca-certificates
 Recommends: flatpak, snapd, libfuse2t64
-Description: Native software manager for the current Cutefish desktop
+Description: {summary}
  What's new in {version}
 {notes}
  .
- Find, install and update software on Cutefish. Manage Debian packages,
+ Find, install and update software on {platform}. Manage Debian packages,
  Flatpak and Snap apps, and locally imported AppImages.
 ''')
  root.chmod(0o755)

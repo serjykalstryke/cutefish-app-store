@@ -6,6 +6,7 @@ option(APP_STORE_USE_NORD_TOOLKIT "Preview the Linux store with the portable Nor
 
 # Select one toolkit for the application and every native test.
 add_library(app-store-toolkit INTERFACE)
+set(store_data "${CMAKE_CURRENT_SOURCE_DIR}/data")
 if(APP_STORE_USE_NORD_TOOLKIT)
     find_package(NordToolkit CONFIG REQUIRED)
     find_package(SDL3 CONFIG REQUIRED)
@@ -14,6 +15,27 @@ if(APP_STORE_USE_NORD_TOOLKIT)
     target_link_libraries(app-store-linux-appearance PRIVATE SDL3::SDL3 PUBLIC Nord::Toolkit Nord::ToolkitBase)
     target_link_libraries(app-store-toolkit INTERFACE app-store-linux-appearance)
     target_compile_definitions(app-store-toolkit INTERFACE APP_STORE_USE_NORD_TOOLKIT=1)
+
+    # Keep the installed filenames and application ID so desktop shortcuts,
+    # existing profiles and the update source continue to work.
+    set(store_data "${CMAKE_CURRENT_BINARY_DIR}/apptorv")
+    foreach(asset IN ITEMS branding.json org.cutefish.AppStore.desktop
+            org.cutefish.AppStore.UpdateMonitor.desktop.in org.cutefish.AppStore.metainfo.xml
+            org.cutefish.AppStore.policy)
+        set(source "${CMAKE_CURRENT_SOURCE_DIR}/data/${asset}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+        file(READ "${source}" content)
+        string(REPLACE "App Store" "AppTorv" content "${content}")
+        if(asset STREQUAL "branding.json")
+            string(JSON content SET "${content}" distribution_label "\"Linux\"")
+            # A preview outside the system icon theme needs the source artwork.
+            string(JSON preview SET "${content}" icon "\"${CMAKE_CURRENT_SOURCE_DIR}/data/org.cutefish.AppStore.svg\"")
+            file(CONFIGURE OUTPUT "${store_data}/preview.json" CONTENT "@preview@" @ONLY)
+        elseif(asset STREQUAL "org.cutefish.AppStore.metainfo.xml")
+            string(REPLACE "for the current Cutefish desktop on Debian 13" "for Linux" content "${content}")
+        endif()
+        file(CONFIGURE OUTPUT "${store_data}/${asset}" CONTENT "@content@" @ONLY)
+    endforeach()
 else()
     find_package(CutefishToolkit REQUIRED)
     target_link_libraries(app-store-toolkit INTERFACE Cutefish::Toolkit Cutefish::ToolkitBase)
@@ -51,20 +73,20 @@ install(
     DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/cutefish-app-store)
 
 configure_file(
-    data/org.cutefish.AppStore.UpdateMonitor.desktop.in
+    "${store_data}/org.cutefish.AppStore.UpdateMonitor.desktop.in"
     org.cutefish.AppStore.UpdateMonitor.desktop @ONLY)
 
 install(
     FILES "${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.AppStore.UpdateMonitor.desktop"
     DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart")
 install(
-    FILES data/org.cutefish.AppStore.desktop
+    FILES "${store_data}/org.cutefish.AppStore.desktop"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(
     FILES data/org.cutefish.AppStore.svg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(
-    FILES data/org.cutefish.AppStore.metainfo.xml
+    FILES "${store_data}/org.cutefish.AppStore.metainfo.xml"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 
 option(APP_STORE_BUILD_NATIVE_TEST "Build the native headless integration test" OFF)
@@ -135,7 +157,7 @@ if(APP_STORE_BUILD_NATIVE_TEST)
 endif()
 
 install(FILES data/cutefish-app-store-archive-keyring.asc DESTINATION ${CMAKE_INSTALL_DATADIR}/keyrings)
-install(FILES data/branding.json DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-app-store)
+install(FILES "${store_data}/branding.json" DESTINATION ${CMAKE_INSTALL_DATADIR}/cutefish-app-store)
 
 install(FILES backend/debian_releases.py DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/cutefish-app-store)
-install(FILES data/org.cutefish.AppStore.policy DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
+install(FILES "${store_data}/org.cutefish.AppStore.policy" DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)

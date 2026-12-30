@@ -120,7 +120,7 @@ int main(int argc,char** argv) {
     AppStore store(app,false);store.show();auto& window=store.window();window.grab();
     assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     assert(app.mainMenu()->submenu(1));assert(app.mainMenu()->submenu(2));
-    assert(findLabel(window.contentView(), "App Store"));
+    assert(findLabel(window.contentView(), DefaultStoreName));
     auto *header = findView<ui::WindowHeader>(window.contentView(), [](auto *) { return true; });
     assert(header);
     assert(header->mapToWindow({0, 0}).y == 0);

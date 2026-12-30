@@ -80,10 +80,11 @@ For a direct development install, `sudo cmake --install build` copies the
 files into the configured prefix. You’ll need to install dependencies yourself.
 Use the `.deb` if you want APT to track and remove installed files.
 
-## Preview the Linux port with Nord Toolkit
+## Preview AppTorv on Linux with Nord Toolkit
 
-The standard build still uses Cutefish Toolkit. Set `APP_STORE_USE_NORD_TOOLKIT`
-to build the same frontend and native tests with the portable Nord Toolkit
+The standard build still uses Cutefish Toolkit and the App Store name.
+Set `APP_STORE_USE_NORD_TOOLKIT` to use the AppTorv name and
+build the same frontend and native tests with the portable Nord Toolkit
 and SDL3. This keeps the existing Linux backend, preferences and update source.
 The Linux store selects the toolkit's flat Cutefish style, uses the system
 sans-serif font and follows the desktop's light or dark mode when SDL reports
@@ -106,7 +107,7 @@ cmake --build build-nord --parallel 4
 APP_STORE_REMOVAL_FIXTURE=1 ./build-nord/cutefish-app-store-search-smoke
 stage="$(mktemp -d)"
 DESTDIR="$stage" cmake --install build-nord
-CUTEFISH_APP_STORE_BRANDING="$stage/usr/share/cutefish-app-store/branding.json" \
+CUTEFISH_APP_STORE_BRANDING="$PWD/build-nord/apptorv/preview.json" \
     "$stage/usr/bin/cutefish-app-store" --preview --screenshot "$stage/catalog.png"
 python3 scripts/package.py "$stage/usr/bin/cutefish-app-store" --nord-preview
 ```

@@ -38,7 +38,7 @@ int main(int argc,char** argv){
             stage = 1;
         }else if(stage==1 && text(root,"Debian main")){
             assert(text(root,"Flathub · system"));assert(w.grab().savePng("work/sources-fixture/sources-light.png"));ui::Theme::setCurrent(ui::Theme::dark());assert(w.grab().savePng("work/sources-fixture/sources-dark.png"));
-            assert(text(root, "App Store Updates"));
+            assert(text(root, std::string(DefaultStoreName) + " Updates"));
             click(w, text(root, "Enable…"));
             stage = 11;
         }
