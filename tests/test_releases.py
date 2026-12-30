@@ -96,11 +96,21 @@ class CatalogTests(unittest.TestCase):
   self.assertEqual(channels.call_count,24);self.assertIn('best 24',result['warnings'][0])
 
 class HelperPolicyTests(unittest.TestCase):
- def test_policy_requires_active_administrator_authorization_for_one_fixed_script(self):
-  policy=ET.parse(ROOT/'data/org.cutefish.AppStore.policy').getroot();actions=policy.findall('action');self.assertEqual(len(actions),1)
-  action=actions[0];self.assertEqual(action.attrib['id'],'org.cutefish.app-store.manage-debian-sources')
-  self.assertEqual(action.findtext('defaults/allow_active'),'auth_admin');self.assertEqual(action.findtext('defaults/allow_inactive'),'no');self.assertEqual(action.findtext('defaults/allow_any'),'no')
-  self.assertEqual(action.find('annotate').text,'/usr/libexec/cutefish-app-store/debian_sources_helper.py')
+ def test_policy_requires_active_administrator_authorization_for_each_fixed_script(self):
+  policy = ET.parse(ROOT/'data/org.cutefish.AppStore.policy').getroot()
+  expected = {
+   'org.cutefish.app-store.manage-debian-sources': 'debian_sources_helper.py',
+   'org.cutefish.app-store.manage-store-updates': 'store_updates.py',
+  }
+  actions = policy.findall('action')
+  self.assertCountEqual([action.attrib['id'] for action in actions], expected.keys())
+  for action in actions:
+   self.assertEqual(action.findtext('defaults/allow_active'), 'auth_admin')
+   self.assertEqual(action.findtext('defaults/allow_inactive'), 'no')
+   self.assertEqual(action.findtext('defaults/allow_any'), 'no')
+   annotation, = action.findall('annotate')
+   self.assertEqual(annotation.attrib['key'], 'org.freedesktop.policykit.exec.path')
+   self.assertEqual(annotation.text, '/usr/libexec/cutefish-app-store/' + expected[action.attrib['id']])
  def test_helper_rejects_arguments_before_any_source_commit(self):
   result=subprocess.run(['/usr/bin/python3',str(ROOT/'backend/debian_sources_helper.py'),'--root','/tmp'],input='{}',capture_output=True,text=True)
   self.assertNotEqual(result.returncode,0);self.assertFalse(json.loads(result.stdout)['ok'])

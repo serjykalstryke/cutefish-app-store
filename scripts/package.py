@@ -57,7 +57,7 @@ if args.check_only:raise SystemExit(0)
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
- args.output = Path('cutefish-app-store_0.12.1_' + arch + '.deb')
+ args.output = Path('cutefish-app-store_0.13.0_' + arch + '.deb')
 
 with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  root=Path(temp)
@@ -67,6 +67,8 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  copy(args.binary,'usr/bin/cutefish-app-store',True)
  copy(source/'backend/app_store_backend.py','usr/libexec/cutefish-app-store/app_store_backend.py',True)
  copy(source/'backend/debian_sources_helper.py','usr/libexec/cutefish-app-store/debian_sources_helper.py',True)
+ copy(source/'backend/store_updates.py','usr/libexec/cutefish-app-store/store_updates.py',True)
+ copy(source/'data/cutefish-app-store-archive-keyring.asc','usr/share/keyrings/cutefish-app-store-archive-keyring.asc')
  copy(source/'backend/update_indicator.py','usr/libexec/cutefish-app-store/update_indicator.py',True)
  copy(source/'backend/debian_releases.py','usr/libexec/cutefish-app-store/debian_releases.py')
  copy(source/'data/org.cutefish.AppStore.policy','usr/share/polkit-1/actions/org.cutefish.AppStore.policy')
@@ -83,11 +85,12 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  autostart.chmod(0o644)
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  (root/'DEBIAN').mkdir()
+ copy(source/'scripts/prerm','DEBIAN/prerm',True)
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
-Version: 0.12.1
+Version: 0.13.0
 Architecture: {arch}
 Maintainer: App Store contributors
-Provides: cutefish-app-center (= 0.12.1)
+Provides: cutefish-app-center (= 0.13.0)
 Replaces: cutefish-app-center, cutefish-store
 Conflicts: cutefish-app-center, cutefish-store
 Section: admin

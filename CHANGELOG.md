@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — 2026-12-29
+
+- Enable the signed community APT source on first launch or in **Settings →
+  Software Sources** to receive App Store updates alongside other Debian packages.
+- Review updates individually or with **Update All**. After a successful upgrade,
+  restart App Store immediately or keep working until the next launch.
+- Disable the source at any time. Existing notification preferences stay unchanged.
+
 ## 0.12.1 — 2026-12-29
 
 - Fit the window between the Cutefish panel and dock on small or scaled

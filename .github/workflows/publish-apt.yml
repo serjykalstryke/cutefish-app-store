@@ -1,0 +1,80 @@
+name: Publish signed App Store repository
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: app-store-apt-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  # Release events run on a tag. Dispatch the publisher on main, without
+  # forwarding any user-controlled arguments or granting the tag a key.
+  dispatch:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the main branch publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-apt.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  archive:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'serjykalstryke/cutefish-app-store'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: apt-signing
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the stable release and its origin
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch_apt_release.sh
+      - name: Sign the verified native builds
+        if: steps.release.outputs.signed == 'false'
+        env:
+          APT_SIGNING_SUBKEY: ${{ secrets.APT_SIGNING_SUBKEY }}
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$APT_SIGNING_SUBKEY" | gpg --batch --import
+          unset APT_SIGNING_SUBKEY
+          python3 scripts/apt_repository.py "$VERSION" packages signed --sign
+          cp signed/apt/dists/stable/InRelease packages/
+      - name: Verify the signed metadata and rebuild the public archive
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: python3 scripts/apt_repository.py "$VERSION" packages public
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+  deploy:
+    needs: archive
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish

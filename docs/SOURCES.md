@@ -6,6 +6,27 @@ Use **Reload Sources** to read configuration again. Every source mutation has a
 review before it is applied; administrator authorization stays with the existing
 system services. Installed software is retained when a source is disabled.
 
+## App Store updates
+
+This optional repository is maintained by the App Store project, independently
+of Cutefish OS. Its address is `https://serjykalstryke.github.io/cutefish-app-store/apt`.
+The package ships a public key under `/usr/share/keyrings`. Its primary fingerprint is
+`8D9B 869C 88E2 D539 792F 1498 3A57 5E42 0A8F 478B`.
+
+After administrator approval, a separate Polkit helper writes two fixed files.
+
+- `/etc/apt/sources.list.d/cutefish-app-store.sources` uses `Signed-By` to
+  associate the archive key with just this source.
+- `/etc/apt/preferences.d/cutefish-app-store.pref` gives `cutefish-app-store`
+  priority 100 and other packages from `serjykalstryke.github.io` priority −1.
+  APT origin matching applies to this entire host. A normal distribution
+  repository with priority 500 takes precedence for available upgrades.
+
+As with any Debian package, installing an upgrade trusts the package maintainer
+with administrator access. The helper accepts only enable and disable. It keeps
+administrator-edited files intact. Disabling the source or removing the package
+cleans up the unmodified files. Package upgrades preserve the choice.
+
 ## Native Debian repositories
 
 App Store lists repositories reported by PackageKit and enables/disables those

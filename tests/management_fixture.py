@@ -49,7 +49,7 @@ elif request['op']=='apply_all_updates':
  if (root/'partial').exists():
   update(1,'failed',message='Authentication was cancelled.')
   update(2,'skipped')
-  result=dict(message='Some updates could not be completed.',completed=['Debian system'],errors=['Authentication was cancelled.'],pending=['Snap system'],restart=True,restart_notice='A system restart is required.')
+  result=dict(app_store_updated=True,message='Some updates could not be completed.',completed=['Debian system'],errors=['Authentication was cancelled.'],pending=['Snap system'],restart=True,restart_notice='A system restart is required.')
   (root/'history.json').write_text(json.dumps([dict(started_at=1760000000,status='partial',title='Update all software',
    message='Completed: Debian system.\nAuthentication was cancelled.\nNot attempted: Snap system.\nA system restart is required.')]))
   (root/'check.json').write_text(json.dumps(dict(checked_at=1760000000,update_count=0,complete=False,needs_check=True,warnings=['Software changed since the last check.'])))

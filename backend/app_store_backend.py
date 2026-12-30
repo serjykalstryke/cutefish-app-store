@@ -3,8 +3,8 @@
 """Unprivileged store providers. stdin request -> NDJSON progress + result.
 
 No shell or arbitrary executable from a request. Package transactions belong
-to system services. A fixed, separately authorized helper switches reviewed
-Debian archive configuration; it never installs packages or accepts file paths.
+to system services. Separately authorized helpers change only the reviewed
+Debian archives or the fixed App Store source. Neither installs packages.
 """
 
 from __future__ import annotations
@@ -1534,7 +1534,7 @@ def appimage_feed(query=None):
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.12.1"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.13.0"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
@@ -2633,6 +2633,7 @@ def apply(approved):
 def apply_software_plan(current, restarts, before_update=None):
     target, action = current["target"], current["action"]
     source = target["source"]
+    store_updated = False
 
     if source == "deb":
         pk, method, sig, args = pk_args(target, action, 2)
@@ -2644,7 +2645,7 @@ def apply_software_plan(current, restarts, before_update=None):
         restarts.extend(restart)
 
         if action == 'update':
-            verify_debian_updates(args[1])
+            store_updated = verify_debian_updates(args[1])
 
         elif action == 'install' and target['id'] == 'snapd':
             try:
@@ -2702,7 +2703,10 @@ def apply_software_plan(current, restarts, before_update=None):
         (data_home() / "applications" / ("org.cutefish.AppStore.AppImage-" + target["id"] + ".desktop")).unlink(missing_ok=True)
         shutil.rmtree(dest)
     restart, notice = restart_notice(restarts)
-    return {"message": "Operation completed." + (' ' + notice if notice else ''), "restart": restart}
+    result = {"message": "Operation completed." + (' ' + notice if notice else ''), "restart": restart}
+    if store_updated:
+        result['app_store_updated'] = True
+    return result
 
 
 def inventory_provider(source, mode, query):
@@ -2792,6 +2796,7 @@ def debian_update_candidates(pk):
 
 
 def verify_debian_updates(package_ids):
+    """Report a Store upgrade only after confirming the installed versions."""
     installed = debian_installations()
     missing = []
 
@@ -2807,6 +2812,8 @@ def verify_debian_updates(package_ids):
             names += f' and {len(missing) - 5} more'
 
         raise AppStoreError(f'Debian did not install the reviewed versions for {names}. Check for updates again.')
+
+    return any(item.partition(';')[0].partition(':')[0] == 'cutefish-app-store' for item in package_ids)
 
 
 def management_sources():
@@ -3365,6 +3372,7 @@ def apply_all_updates(approved):
             raise AppStoreError('Available updates or dependencies changed. Review all updates again; nothing has been applied.')
 
         completed, errors, pending, restarts = [], [], [], []
+        store_updated = False
         groups = current['groups']
         journal = UpdateJournal(history, 'Update All', [g['name'] for g in groups]) if groups else None
         failure = None
@@ -3401,7 +3409,7 @@ def apply_all_updates(approved):
                     before_source(index, group, remaining)
                     _, restart = PackageKit().transaction('UpdatePackages', '(tas)', (2, group['targets']), report=report)
                     restarts.extend(restart)
-                    verify_debian_updates(group['targets'])
+                    store_updated = verify_debian_updates(group['targets']) or store_updated
                 elif group['source'] == 'flatpak':
                     before_source(index, group, remaining)
                     flatpak_update_group(group['scope'], group['targets'], approved=group, report=report)
@@ -3445,6 +3453,9 @@ def apply_all_updates(approved):
 
         result = dict(message=message, completed=completed, errors=errors, pending=pending,
                       restart=restart, restart_notice=notice)
+
+        if store_updated:
+            result['app_store_updated'] = True
 
         if journal:
             status = ('partial' if completed else 'failed') if errors else 'completed'
@@ -3816,7 +3827,7 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.12.1'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.13.0'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
@@ -4867,12 +4878,46 @@ def flatpak_sources(scope):
             for r in installation.list_remotes(None)]
 
 
-def debian_release_system():
+def provider_module(name):
     import importlib.util
-    spec = importlib.util.spec_from_file_location('debian_releases', Path(__file__).with_name('debian_releases.py'))
-    module = importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    return module.System()
+
+def debian_release_system():
+    return provider_module('debian_releases').System()
+
+
+def configure_store_updates(enabled):
+    if type(enabled) is not bool:
+        raise AppStoreError('Choose whether to enable App Store updates.')
+
+    helper = '/usr/libexec/cutefish-app-store/store_updates.py'
+    with mutation_lock():
+        try:
+            result = subprocess.run(
+                ['/usr/bin/pkexec', helper, 'enable' if enabled else 'disable'],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise AppStoreError(f'Could not configure App Store updates. {error}') from None
+        if result.returncode:
+            if result.returncode in (126, 127):
+                raise AppStoreError('App Store source change was not authorized.')
+            raise AppStoreError(result.stderr.strip()[-1000:] or 'Could not change the App Store source.')
+
+        invalidate_update_check()
+        state = provider_module('store_updates').status()
+        if state.get('enabled') != enabled or state.get('incomplete'):
+            raise AppStoreError(state.get('error') or 'Reload Software Sources to check the App Store source.')
+        return dict(message='App Store updates enabled.' if enabled else 'App Store updates disabled.')
+
+
+def is_store_source(identifier):
+    return Path(identifier.partition(':')[0]).name == 'cutefish-app-store.sources'
+
 
 
 def plan_debian_release(release):
@@ -4939,7 +4984,7 @@ def snap_provider_readiness():
 def software_sources():
     providers, repositories = [], []
     try:
-        rows = debian_sources()
+        rows = [row for row in debian_sources() if not is_store_source(row['id'])]
         repositories.extend(dict(r, source='deb', scope='system', display_name=display_source(r['name'])) for r in rows)
         providers.append(dict(id='deb', name='Native (Debian)', installed=True, available=True))
     except Exception as error:
@@ -4982,7 +5027,8 @@ def software_sources():
     for row in repositories:
         if row['source'] == 'deb':row['release_managed'] = row['id'].partition(':')[0] in release.get('managed_files', [])
 
-    return dict(providers=providers, repositories=repositories, debian_release=release)
+    return dict(providers=providers, repositories=repositories, debian_release=release,
+                store_updates=provider_module('store_updates').status())
 
 
 def source_identity(target):
@@ -5015,7 +5061,7 @@ def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
         raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.12.1'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.13.0'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:
@@ -5052,6 +5098,8 @@ def plan_source(target, action):
         if action not in ('enable', 'disable'):
             raise AppStoreError('Debian repositories can be enabled or disabled here.')
 
+        if is_store_source(ident):
+            raise AppStoreError('Use App Store Updates to manage this source.')
         record = next((r for r in debian_sources() if r['id'] == ident), None)
         if record is None:
             raise AppStoreError('This Debian repository no longer exists. Reload Software Sources.')
@@ -5209,6 +5257,8 @@ def dispatch(request):
         return apply_debian_release(request.get('plan'))
     if op == 'sources':
         return software_sources()
+    if op == 'store_updates':
+        return configure_store_updates(request.get('enabled'))
     if op == 'plan_source':
         return {'plan': plan_source(request.get('target'), request.get('action'))}
     if op == 'apply_source':

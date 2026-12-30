@@ -44,6 +44,17 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
           apt-get install -yqq --no-install-recommends "$deb"
           cmp build/cutefish-app-store /usr/bin/cutefish-app-store
+          source_file=/etc/apt/sources.list.d/cutefish-app-store.sources
+          pins=/etc/apt/preferences.d/cutefish-app-store.pref
+          helper=/usr/libexec/cutefish-app-store/store_updates.py
+          test ! -e "$source_file"
+          test ! -e "$pins"
+          "$helper" enable
+          grep -Fx 'Signed-By: /usr/share/keyrings/cutefish-app-store-archive-keyring.asc' "$source_file"
+          grep -Fx 'Pin-Priority: -1' "$pins"
+          "$helper" disable
+          test ! -e "$source_file"
+          test ! -e "$pins"
           python3 scripts/package.py /usr/bin/cutefish-app-store --check-only
       - uses: actions/upload-artifact@v4
         with:

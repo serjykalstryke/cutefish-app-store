@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ]; then
+    # Leave administrator edits alone and never block package removal.
+    /usr/libexec/cutefish-app-store/store_updates.py disable ||
+        echo "Check the App Store APT source and preferences before refreshing APT." >&2
+fi

@@ -27,6 +27,8 @@ jobs:
           python3 tests/test_packaging.py -v
           python3 tests/test_management.py -v
           python3 tests/test_sources.py -v
+          python3 tests/test_store_updates.py -v
+          python3 tests/test_apt_repository.py -v
           python3 tests/test_releases.py -v
       - name: Private PackageKit protocol tests
         run: dbus-run-session -- python3 tests/test_packagekit_protocol.py -v
@@ -56,7 +58,9 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DAPP_STORE_BUILD_NATIVE_TEST=ON
-          cmake --build build --parallel 2 --target cutefish-app-store cutefish-app-store-home-smoke cutefish-app-store-search-smoke cutefish-app-store-details-smoke
+          cmake --build build --parallel 2 --target cutefish-app-store cutefish-app-store-sources-smoke cutefish-app-store-management-smoke cutefish-app-store-home-smoke cutefish-app-store-search-smoke cutefish-app-store-details-smoke
+          timeout 60s build/cutefish-app-store-sources-smoke
+          timeout 60s build/cutefish-app-store-management-smoke
           timeout 60s build/cutefish-app-store-details-smoke
           timeout 60s build/cutefish-app-store-home-smoke
           search=build/cutefish-app-store-search-smoke

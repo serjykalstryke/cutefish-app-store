@@ -38,7 +38,20 @@ int main(int argc,char** argv){
             stage = 1;
         }else if(stage==1 && text(root,"Debian main")){
             assert(text(root,"Flathub · system"));assert(w.grab().savePng("work/sources-fixture/sources-light.png"));ui::Theme::setCurrent(ui::Theme::dark());assert(w.grab().savePng("work/sources-fixture/sources-dark.png"));
-            click(w,text(root,"Disable"));stage=2;
+            assert(text(root, "App Store Updates"));
+            click(w, text(root, "Enable…"));
+            stage = 11;
+        }
+        else if (stage == 11 && dialog("Enable Updates"))
+        {
+            auto *review = dialog("Enable Updates");
+            click(*review, text(review->contentView(), "Cancel"));
+            stage = 12;
+        }
+        else if (stage == 12)
+        {
+            click(w, text(root, "Disable"));
+            stage = 2;
         }else if(stage==2 && dialog("Apply Source Change")){
             assert(str(record(folder/"source-plan.json")["target"],"id")=="debian-main");assert(!std::filesystem::exists(folder/"source-apply.json"));
             auto* d=dialog("Apply Source Change");click(*d,text(d->contentView(),"Apply Source Change"));stage=3;
