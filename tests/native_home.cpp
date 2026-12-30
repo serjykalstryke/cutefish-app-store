@@ -119,8 +119,14 @@ static void checkScaledCatalog(ui::Application &app, bool portrait)
     {
         // Tap the middle tab, then rotate back without losing the selected section.
         const auto bounds = frame->tabs->geometry();
-        ui::TestInput::touchDown(window, 0, frame->tabs->mapToWindow({bounds.width / 2, bounds.height / 2}));
+        const auto middle = frame->tabs->mapToWindow({bounds.width / 2, bounds.height / 2});
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+        // Nord's headless driver can synthesize clicks but has no touch API yet.
+        ui::TestInput::click(window, middle);
+#else
+        ui::TestInput::touchDown(window, 0, middle);
         ui::TestInput::touchUp(window, 0);
+#endif
         window.grab();
         assert(text(root, "Drop a package here"));
         window.resize({960, 476});

@@ -23,6 +23,7 @@
 
 #include "interface_icons.h"
 #include "preferences.h"
+#include "toolkit.h"
 #include <base/event_loop.h>
 #include <base/json.h>
 #include <base/paths.h>
@@ -56,8 +57,8 @@
 #include <ui/window.h>
 #include <ui/window_header.h>
 
-namespace ui = cutefish::ui;
-namespace base = cutefish::base;
+namespace ui = store_toolkit::ui;
+namespace base = store_toolkit::base;
 using J = base::json::Value;
 using namespace std::chrono_literals;
 
@@ -5604,8 +5605,7 @@ int main(int argc, char **argv)
         else if (path.empty())
             path = arg;
     }
-    ui::Application app(argc, argv,
-                        screenshot.empty() ? ui::Application::Platform::Wayland : ui::Application::Platform::Headless);
+    ui::Application app(argc, argv, screenshot.empty() ? storeDesktopPlatform : ui::Application::Platform::Headless);
     app.setApplicationId("org.cutefish.AppStore");
 
     AppStore store(app, preview, updates && path.empty());

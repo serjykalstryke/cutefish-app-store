@@ -80,6 +80,45 @@ For a direct development install, `sudo cmake --install build` copies the
 files into the configured prefix. You’ll need to install dependencies yourself.
 Use the `.deb` if you want APT to track and remove installed files.
 
+## Preview the Linux port with Nord Toolkit
+
+The standard build still uses Cutefish Toolkit. Set `APP_STORE_USE_NORD_TOOLKIT`
+to build the same frontend and native tests with the portable Nord Toolkit
+and SDL3. This keeps the existing Linux backend, preferences and update source.
+
+Use a **Debian 13 amd64** build environment with `dpkg-dev` and the portable
+Linux Nord SDK built from `58f6348fab641fc7b7d3eef1953eab4706b4b0fa`. The
+original Preview 1 SDK predates the zoom cursor and window header APIs.
+Set `NORD_SDK` to the SDK prefix containing `include` and `lib`.
+An extracted SDK works if its system runtime dependencies are installed.
+
+```sh
+cmake -S . -B build-nord -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_PREFIX_PATH="$NORD_SDK" -DAPP_STORE_USE_NORD_TOOLKIT=ON \
+    -DAPP_STORE_BUILD_NATIVE_TEST=ON
+cmake --build build-nord --parallel 4
+APP_STORE_REMOVAL_FIXTURE=1 ./build-nord/cutefish-app-store-search-smoke
+stage="$(mktemp -d)"
+DESTDIR="$stage" cmake --install build-nord
+CUTEFISH_APP_STORE_BRANDING="$stage/usr/share/cutefish-app-store/branding.json" \
+    "$stage/usr/bin/cutefish-app-store" --preview --screenshot "$stage/catalog.png"
+python3 scripts/package.py "$stage/usr/bin/cutefish-app-store" --nord-preview
+```
+
+The preview package uses the existing package name with a local `+nord1`
+suffix so a disposable test system can upgrade from 0.14.0. It includes
+the two runtime libraries under `/usr/lib/cutefish-app-store` and the SDK
+license notices. An executable-relative search path isolates these libraries.
+The packager checks the library paths again after copying and derives system
+dependencies with `dpkg-shlibdeps`. SDK tools and Gallery stay on the builder.
+
+Before switching the release workflow, test both amd64 and arm64 upgrades,
+real touch input, the window controls, screenshots, file selection, and
+authorization in a desktop session. The Nord headless driver currently
+uses a click to exercise the portrait layout. Keep the existing package
+identity, signed source and repository URL available throughout the transition.
+
 ## Run from the checkout
 
 If you installed the package above, APT has already installed its required

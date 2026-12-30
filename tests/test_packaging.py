@@ -114,6 +114,13 @@ class PackagingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('incorrect compiled installation path', result.stderr)
 
+    def test_nord_preview_requires_a_nord_binary(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), str(self.root/'shared'), '--nord-preview'],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('staged private runtime', result.stderr)
+        self.assertEqual(list(self.root.glob('*.deb')), [])
+
     def test_wrong_architecture_is_rejected(self):
         binary = self.root/'shared'
         machine = int.from_bytes(binary.read_bytes()[18:20], 'little')

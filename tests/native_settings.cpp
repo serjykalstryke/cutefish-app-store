@@ -98,7 +98,17 @@ int main(int argc,char** argv){
             assert(Preferences().updateCheckIntervalIndex()==1);
             assert(text(root,"Preferred application formats"));click(w,button("Move Snap up"));stage=1;
         }
-        else if(stage==1 && Preferences().sourceOrder()[1]=="snap"){click(w,button("Move Snap up"));stage=2;}
+        else if (stage == 1 && Preferences().sourceOrder()[1] == "snap")
+        {
+            // Saving is synchronous, but the new row order is posted to the event loop.
+            auto *snap = button("Move Snap up");
+            auto *flatpak = button("Move Flatpak up");
+            if (snap && flatpak && snap->mapToWindow({0, 0}).y < flatpak->mapToWindow({0, 0}).y)
+            {
+                click(w, snap);
+                stage = 2;
+            }
+        }
         else if(stage==2 && Preferences().sourceOrder()[0]=="snap"){
             assert(w.grab().savePng("work/settings-fixture/settings-light.png"));ui::Theme::setCurrent(ui::Theme::dark());
             assert(w.grab().savePng("work/settings-fixture/settings-dark.png"));click(w,text(root,"Catalog"));search();stage=3;

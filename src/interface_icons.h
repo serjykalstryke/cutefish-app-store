@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
+#include "toolkit.h"
+
 #include <string>
 #include <ui/icon.h>
 #include <utility>
@@ -31,5 +33,5 @@ inline void registerInterfaceIcons()
     };
 
     for (const auto &[name, paths] : glyphs)
-        cutefish::ui::Icon::registerGlyph(name, start + paths + "</svg>");
+        store_toolkit::ui::Icon::registerGlyph(name, start + paths + "</svg>");
 }
