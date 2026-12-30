@@ -21,7 +21,7 @@ def check_runtime(binary):
  runtime=subprocess.run(['ldd','-r',str(binary)],capture_output=True,text=True,env=env)
  output=runtime.stdout+runtime.stderr
  if runtime.returncode or 'not found' in output or 'undefined symbol:' in output:
-  raise SystemExit('Packaging refused: runtime dependencies do not resolve against the installed system libraries. Rebuild against the current Cutefish toolkit.\n'+output.strip())
+  raise SystemExit('Packaging refused: runtime dependencies do not resolve against the installed system libraries. Check the selected toolkit and its dependencies.\n'+output.strip())
  # Packaged paths must match the executable's compiled paths.
  paths = (
   b'/usr/libexec/cutefish-app-store/app_store_backend.py',
@@ -49,7 +49,7 @@ def stage_nord_runtime(binary, root):
     notices = Path('share/doc/cutefish-app-store/nord-toolkit')
     libraries = ['libnord-toolkit.so.1', 'libnord-toolkit-base.so.1']
     if binary != prefix / 'bin/cutefish-app-store' or not (prefix / notices / 'LICENSE').is_file():
-        raise SystemExit('Use the installed Nord preview from the CMake staging directory.')
+        raise SystemExit('Use the installed AppTorv build from the CMake staging directory.')
 
     dest = root / 'usr' / private
     dest.mkdir(parents=True)
@@ -68,17 +68,17 @@ def stage_nord_runtime(binary, root):
         shutil.copyfile(prefix.parent / relative, root / relative)
     brand = json.loads((root / 'usr/share/cutefish-app-store/branding.json').read_text())
     if brand.get('display_name') != 'AppTorv' or brand.get('sidebar_name') != 'AppTorv':
-        raise SystemExit('Restage the AppTorv preview before packaging.')
+        raise SystemExit('Restage the AppTorv build before packaging.')
 
     app = root / 'usr/bin/cutefish-app-store'
     links = subprocess.check_output(['ldd', '-r', app], text=True, stderr=subprocess.STDOUT,
                                     env=dict(PATH=os.defpath, LC_ALL='C'))
     if 'not found' in links or 'undefined symbol:' in links or 'libcutefish' in links:
-        raise SystemExit('The staged Nord preview has invalid runtime dependencies.')
+        raise SystemExit('The staged AppTorv build has invalid runtime dependencies.')
     for name in libraries:
         match = re.search(r'^\s*' + re.escape(name) + r' => (.+?) \(0x', links, re.M)
         if not match or Path(match[1]).resolve() != dest / name:
-            raise SystemExit(f'The preview must load its private copy of {name}.')
+            raise SystemExit(f'AppTorv must load its private copy of {name}.')
 
     # Resolve system dependencies from the target Debian distribution. The
     # two private sonames are provided by this same package.
@@ -100,7 +100,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument('binary',type=Path)
 parser.add_argument('--architecture',choices=('amd64','arm64'),help='Require a matching binary architecture')
 parser.add_argument('--check-only',action='store_true',help='Check runtime linkage without creating a package')
-parser.add_argument('--nord-preview', action='store_true', help='Package a staged Linux Nord Toolkit preview')
+parser.add_argument('--nord', '--nord-preview', action='store_true', help='Package a staged AppTorv build with Nord Toolkit')
 parser.add_argument('--output',type=Path,default=None)
 args=parser.parse_args()
 # ELF64 little-endian e_machine identifies the actual build target.
@@ -114,11 +114,9 @@ if args.architecture and args.architecture != arch:
 
 dynamic = check_runtime(args.binary)
 if args.check_only:raise SystemExit(0)
-if ('[libnord-toolkit.so.' in dynamic) != args.nord_preview:
-    raise SystemExit('Nord binaries require --nord-preview and a staged private runtime.')
-version = '0.14.0'
-if args.nord_preview:
-    version += '+nord1'
+if ('[libnord-toolkit.so.' in dynamic) != args.nord:
+    raise SystemExit('Nord binaries require --nord and a staged private runtime.')
+version = '0.15.0'
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
@@ -151,19 +149,19 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  # dpkg-shlibdeps locates the package root by looking for DEBIAN.
  (root/'DEBIAN').mkdir()
  runtime = 'libc6 (>= 2.38), libgcc-s1, libstdc++6 (>= 14), cutefish-toolkit (>= 1.0~git20261123214823)'
- if args.nord_preview:
+ if args.nord:
   runtime = stage_nord_runtime(args.binary, root)
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  copy(source/'scripts/prerm','DEBIAN/prerm',True)
  # Existing Store versions read the candidate package description from APT.
  notes=json.loads((root/'usr/share/cutefish-app-store/branding.json').read_text())['release_notes']
  notes=textwrap.fill(notes, width=76, initial_indent=' ', subsequent_indent=' ')
- summary = 'AppTorv software manager for Linux' if args.nord_preview else 'Native software manager for the current Cutefish desktop'
- platform = 'Linux' if args.nord_preview else 'Cutefish'
+ summary = 'AppTorv software manager for Linux' if args.nord else 'Native software manager for the current Cutefish desktop'
+ platform = 'Linux' if args.nord else 'Cutefish'
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
 Version: {version}
 Architecture: {arch}
-Maintainer: App Store contributors
+Maintainer: AppTorv contributors
 Provides: cutefish-app-center (= {version})
 Replaces: cutefish-app-center, cutefish-store
 Conflicts: cutefish-app-center, cutefish-store

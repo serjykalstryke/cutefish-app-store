@@ -18,32 +18,75 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: debian:13
-    steps:
-      - name: Install Cutefish build dependencies
+    timeout-minutes: 60
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
         shell: bash
+    steps:
+      - name: Install build dependencies
         run: |
           set -euo pipefail
+          test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
           apt-get update -qq
-          apt-get install -yqq --no-install-recommends curl ca-certificates git
-          curl -fsSL https://download.cutefish.org/debian/cutefish.asc -o /etc/apt/keyrings/cutefish.asc
-          echo '70f0426c43a1dc2333ee7795869c1b5b4e9a9a26f4bc2bc8772286af982aa02a  /etc/apt/keyrings/cutefish.asc' | sha256sum -c -
-          echo 'deb [signed-by=/etc/apt/keyrings/cutefish.asc] https://download.cutefish.org/debian trixie-nightly main' > /etc/apt/sources.list.d/cutefish.list
-          apt-get update -qq
-          apt-get install -yqq --no-install-recommends build-essential cmake python3 cutefish-toolkit pkg-config libwayland-dev libxkbcommon-dev libegl-dev libgles-dev libsystemd-dev
+          apt-get install -yqq --no-install-recommends \
+            build-essential clang cmake ninja-build git python3 pkg-config \
+            ca-certificates curl libsdl3-dev libicu-dev gettext libfreetype-dev \
+            libfontconfig-dev libharfbuzz-dev libpng-dev libjpeg-dev libwebp-dev \
+            libtiff-dev libheif-dev libjxl-dev zlib1g-dev libexpat1-dev \
+            fonts-dejavu-core desktop-file-utils
       - uses: actions/checkout@v4
-      - name: Build, verify and install
-        shell: bash
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Nord-Software/NordToolkit
+          ref: 58f6348fab641fc7b7d3eef1953eab4706b4b0fa
+          path: toolkit
+          persist-credentials: false
+      - name: Build the portable toolkit on the target architecture
+        run: |
+          set -euo pipefail
+          bash toolkit/scripts/fetch-skia.sh
+          cmake -S toolkit -B toolkit-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib \
+            -DNORD_ENABLE_NATIVE_BACKEND=OFF -DNORD_ENABLE_SDL3=ON \
+            -DNORD_BUILD_GRAPHICS=ON -DBUILD_TESTING=OFF
+          cmake --build toolkit-build --parallel 4
+          cmake --install toolkit-build --prefix /opt/nord-toolkit
+      - name: Build and test AppTorv
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH=/opt/nord-toolkit -DAPP_STORE_USE_NORD_TOOLKIT=ON \
+            -DAPP_STORE_BUILD_NATIVE_TEST=ON
+          cmake --build build --parallel 2 --target cutefish-app-store \
+            cutefish-app-store-appearance-smoke cutefish-app-store-home-smoke
+          DESTDIR="$PWD/stage" cmake --install build
+          export CUTEFISH_APP_STORE_BRANDING="$PWD/stage/usr/share/cutefish-app-store/branding.json"
+          timeout 60s build/cutefish-app-store-appearance-smoke
+          timeout 90s build/cutefish-app-store-home-smoke
+          python3 scripts/package.py stage/usr/bin/cutefish-app-store --nord --architecture "${{ matrix.arch }}"
+      - name: Install without either system toolkit and verify updates
         run: |
           set -euo pipefail
           arch=$(dpkg --print-architecture)
-          test "$arch" = "${{ matrix.arch }}"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build --parallel 2
-          python3 scripts/package.py build/cutefish-app-store --architecture "$arch"
           deb=$(echo ./cutefish-app-store_*_"$arch".deb)
           test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
-          apt-get install -yqq --no-install-recommends "$deb"
-          cmp build/cutefish-app-store /usr/bin/cutefish-app-store
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "v$(dpkg-deb -f "$deb" Version)" = "$GITHUB_REF_NAME"
+          fi
+          mv /opt/nord-toolkit /tmp/unused-sdk
+          apt-get install -yqq --no-install-recommends --no-remove "$deb"
+          cmp stage/usr/bin/cutefish-app-store /usr/bin/cutefish-app-store
+          python3 scripts/package.py /usr/bin/cutefish-app-store --check-only
+          desktop-file-validate /usr/share/applications/org.cutefish.AppStore.desktop
+          grep -Fx 'Name=AppTorv' /usr/share/applications/org.cutefish.AppStore.desktop
+          test -s /usr/share/doc/cutefish-app-store/nord-toolkit/skia/LICENSE
+          /usr/bin/cutefish-app-store --preview --screenshot /tmp/installed.png
+          test -s /tmp/installed.png
           source_file=/etc/apt/sources.list.d/cutefish-app-store.sources
           pins=/etc/apt/preferences.d/cutefish-app-store.pref
           helper=/usr/libexec/cutefish-app-store/store_updates.py
@@ -55,7 +98,6 @@ jobs:
           "$helper" disable
           test ! -e "$source_file"
           test ! -e "$pins"
-          python3 scripts/package.py /usr/bin/cutefish-app-store --check-only
       - uses: actions/upload-artifact@v4
         with:
           name: cutefish-app-store-${{ matrix.arch }}

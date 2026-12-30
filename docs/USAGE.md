@@ -1,6 +1,6 @@
-# Using App Store
+# Using AppTorv
 
-[Install App Store](../README.md#install) · [Software sources](SOURCES.md) ·
+[Install AppTorv](../README.md#install) · [Software sources](SOURCES.md) ·
 [Keyboard shortcuts](#keyboard-shortcuts) · [Troubleshooting](#troubleshooting)
 
 ## Verify a download
@@ -18,22 +18,24 @@ the package for the other architecture if you didn’t download it. If your file
 is missing from the output or the check fails, download both files again
 before continuing.
 
-## Update App Store
+## Update AppTorv
 
-1. Install 0.13.0 or newer from the [release page](https://github.com/serjykalstryke/cutefish-app-store/releases/latest).
-2. Open App Store normally. Choose **Enable Updates** and approve the administrator prompt.
+If you enabled the signed source in Cutefish App Store 0.13 or 0.14, check for updates there. After upgrading, open **AppTorv**. The existing source stays enabled.
+
+1. Install 0.15.0 or newer from the [release page](https://github.com/serjykalstryke/cutefish-app-store/releases/latest).
+2. Open AppTorv normally. Choose **Enable Updates** and approve the administrator prompt.
    **Not Now** keeps the community source off. You can decide later under
-   **Settings → Software Sources → App Store Updates**.
+   **Settings → Software Sources → AppTorv Updates**.
 3. Choose **Installed → Check for Updates** for subsequent releases.
-   Use **Update** on App Store or include it in **Update All**. Review and approve
-   the changes. Choose **Restart App Store** after installation or **Later** to
+   Use **Update** on AppTorv or include it in **Update All**. Review and approve
+   the changes. Choose **Restart AppTorv** after installation or **Later** to
    use the new version next time you open it.
 
 Enabling the source runs an initial check. [Daily or weekly checks](#schedule-checks)
-remain optional. App Store does not automatically install updates. Other system
+remain optional. AppTorv does not automatically install updates. Other system
 package tools can also see the source and follow their own update policies.
 
-To stop receiving community releases, choose **Disable…** under **App Store Updates**.
+To stop receiving community releases, choose **Disable…** under **AppTorv Updates**.
 This keeps the installed version and your preferences. The
 [source and trust settings](SOURCES.md#app-store-updates) apply to all users.
 
@@ -84,9 +86,9 @@ repositories, beta catalogs, and system-wide Debian repository changes.
 In **Settings → Preferences**, move your preferred format to the top of
 **Preferred application formats**. For example, put Flatpak first for new
 apps, then choose Debian just for Krita. With **Remember source choices
-between sessions** enabled, App Store remembers that exception.
+between sessions** enabled, AppTorv remembers that exception.
 
-App Store uses a saved choice when available, then an existing installation,
+AppTorv uses a saved choice when available, then an existing installation,
 then your preferred format order. **Use Default Source** clears one app’s
 exception. Changing the order leaves installed copies and their update sources
 in place. See [how preferences are stored](PREFERENCES.md).
@@ -105,7 +107,7 @@ The review lists the app and components that Flatpak removes with it.
   saves and cache, and reset its permissions for your account. This leaves
   documents outside that folder and other users’ settings alone. The option
   is disabled if another installed copy shares the data, the app is running,
-  or App Store can’t verify that clearing the data is safe.
+  or AppTorv can’t verify that clearing the data is safe.
 
 Review the estimated savings, then choose **Remove** or **Remove and Delete
 Data**. Shared files can reduce the space you actually recover.
@@ -121,7 +123,7 @@ cutefish-app-store ~/Downloads/example.deb
 cutefish-app-store ~/Downloads/Example.AppImage
 ```
 
-App Store copies an imported AppImage into your personal library and creates
+AppTorv copies an imported AppImage into your personal library and creates
 a launcher. Removing it deletes the managed copy and launcher and keeps the
 original download and app data. Check the publisher’s site for updates.
 
@@ -152,7 +154,7 @@ Use the switches to enable or disable access to resources such as
 the camera, microphone, home directory, and external storage.
 Approve any administrator authorization requested by the desktop.
 
-App Store verifies each change with snapd before displaying the
+AppTorv verifies each change with snapd before displaying the
 updated state. Select **Reload** to retrieve the current permissions.
 
 Permission management is available for strictly confined Snaps.
@@ -173,7 +175,7 @@ after completion.
 ### Schedule checks
 
 In **Settings → Preferences → Background update checks**, choose **Daily**
-or **Weekly**. The default is **Off**. After first installing App Store,
+or **Weekly** on Cutefish. The default is **Off**. After first installing AppTorv,
 sign out and back in to start the session monitor. It checks while you’re
 signed in, even when the window is closed. Checks alone never install updates.
 Snap’s own automatic refresh schedule is separate.
@@ -184,7 +186,7 @@ to see available updates.
 ### Recover from an interrupted update
 
 Open **Installed → Update History** to see up to 40 recent update attempts made
-through App Store for your account. If one source fails, earlier changes
+through AppTorv for your account. If one source fails, earlier changes
 can remain installed and later sources may be skipped. Check which changes
 finished and whether you need to restart. Select **Check for Updates** again
 to review what still needs attention.
@@ -205,11 +207,11 @@ to review what still needs attention.
 ## Troubleshooting
 
 **Debian apps or icons are missing.** Run `sudo apt update` after installing
-App Store, then reload the catalog. Some repositories don’t publish app
+AppTorv, then reload the catalog. Some repositories don’t publish app
 artwork. Try an exact package name if a category search misses a package.
 
 **Update All is unavailable.** Check for updates again and look for a source
-error. App Store can show the results it has while another source is
+error. AppTorv can show the results it has while another source is
 unavailable. Resolve the error in **Settings → Software Sources** and retry.
 
 **An AppImage reports a missing `libfuse.so.2`.** On Debian 13, install

@@ -12,7 +12,7 @@ The user-facing name is separate from each platform's installation identity.
 
 ## Linux
 
-Follow the [preview instructions](DEVELOPMENT.md#preview-apptorv-on-linux-with-nord-toolkit)
+Follow the [build instructions](DEVELOPMENT.md#build-apptorv-on-linux-with-nord-toolkit)
 to build the portable version. CMake prepares its launcher, AppStream metadata
 and branding file together. Both Linux builds read
 `/usr/share/cutefish-app-store/branding.json`. Set
@@ -27,5 +27,5 @@ preserves the existing signed APT update path, launcher shortcuts and
 The [NordSoftwareCenter project](https://github.com/Nord-Software/NordSoftwareCenter)
 builds the native Thor package. Its launcher and window take the display name
 from the bundled branding file. NordOS discovers installed applications through
-the User API. The Linux preview's APT source and other Linux providers apply
+the User API. The Linux package's APT source and other Linux providers apply
 only to Linux installations.

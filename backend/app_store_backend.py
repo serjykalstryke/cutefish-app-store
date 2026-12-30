@@ -1534,7 +1534,7 @@ def appimage_feed(query=None):
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.14.0"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.15.0"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
@@ -2159,7 +2159,7 @@ def plan(target, action, *, estimate_data=True):
 
         if action == "install" and target["id"] == "snapd":
             note += (
-                "\nAfter installation, App Store will start Snap "
+                "\nAfter installation, the store will start Snap "
                 "services and verify initialization. Additional "
                 "administrator authorization may be required."
             )
@@ -2679,7 +2679,7 @@ def save_update_history(entries):
 
 
 def interrupted_update_message(entry):
-    lines = ['App Store stopped tracking this update before its result was confirmed.']
+    lines = ['The store stopped tracking this update before its result was confirmed.']
 
     if entry['completed']:
         lines.append('Completed: ' + ', '.join(entry['completed']) + '.')
@@ -4010,7 +4010,7 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.14.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.15.0'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
@@ -5075,7 +5075,7 @@ def debian_release_system():
 
 def configure_store_updates(enabled):
     if type(enabled) is not bool:
-        raise AppStoreError('Choose whether to enable App Store updates.')
+        raise AppStoreError('Choose whether to enable store updates.')
 
     helper = '/usr/libexec/cutefish-app-store/store_updates.py'
     with mutation_lock():
@@ -5085,17 +5085,17 @@ def configure_store_updates(enabled):
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise AppStoreError(f'Could not configure App Store updates. {error}') from None
+            raise AppStoreError(f'Could not configure store updates. {error}') from None
         if result.returncode:
             if result.returncode in (126, 127):
-                raise AppStoreError('App Store source change was not authorized.')
-            raise AppStoreError(result.stderr.strip()[-1000:] or 'Could not change the App Store source.')
+                raise AppStoreError('Store source change was not authorized.')
+            raise AppStoreError(result.stderr.strip()[-1000:] or 'Could not change the store update source.')
 
         invalidate_update_check()
         state = provider_module('store_updates').status()
         if state.get('enabled') != enabled or state.get('incomplete'):
-            raise AppStoreError(state.get('error') or 'Reload Software Sources to check the App Store source.')
-        return dict(message='App Store updates enabled.' if enabled else 'App Store updates disabled.')
+            raise AppStoreError(state.get('error') or 'Reload Software Sources to check the store update source.')
+        return dict(message='Store updates enabled.' if enabled else 'Store updates disabled.')
 
 
 def is_store_source(identifier):
@@ -5244,7 +5244,7 @@ def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
         raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.14.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.15.0'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:
@@ -5282,7 +5282,7 @@ def plan_source(target, action):
             raise AppStoreError('Debian repositories can be enabled or disabled here.')
 
         if is_store_source(ident):
-            raise AppStoreError('Use App Store Updates to manage this source.')
+            raise AppStoreError('Use the store update controls in Software Sources to manage this source.')
         record = next((r for r in debian_sources() if r['id'] == ident), None)
         if record is None:
             raise AppStoreError('This Debian repository no longer exists. Reload Software Sources.')
