@@ -24,6 +24,9 @@
 #include "interface_icons.h"
 #include "preferences.h"
 #include "toolkit.h"
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+#include "linux_appearance.h"
+#endif
 #include <base/event_loop.h>
 #include <base/json.h>
 #include <base/paths.h>
@@ -55,6 +58,7 @@
 #include <ui/text_field.h>
 #include <ui/theme.h>
 #include <ui/window.h>
+#include <ui/window_controls.h>
 #include <ui/window_header.h>
 
 namespace ui = store_toolkit::ui;
@@ -370,6 +374,9 @@ static ui::SizeF fitToArea(ui::SizeF result, ui::SizeF available)
 class StoreFrame : public ui::View
 {
   public:
+    // A 22 px plate and 6 px between plates, regardless of the toolkit's default spacing.
+    static constexpr double ControlSize = 28 - ui::window_controls::kSpacing;
+
     explicit StoreFrame(ui::Window &window)
     {
         sidebar = addChild<SidebarSurface>(window);
@@ -382,6 +389,9 @@ class StoreFrame : public ui::View
         // Use the same 40 px title bar and native window button insets as
         // Settings and Files. Only the title row moves when the sidebar folds.
         m_header = addChild<ui::WindowHeader>(HeaderHeight);
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+        m_header->setButtonSize(ControlSize);
+#endif
         m_header->setContentUnderButtons(true);
         titleLine = m_header->setContent<ui::Row>();
         titleLine->setSpacing(10);
@@ -5508,6 +5518,9 @@ class AppStore
     }
 
     ui::Application &m_app;
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+    LinuxAppearance m_appearance{m_app};
+#endif
     Preferences m_preferences;
     int m_settingsSection = 0;
     bool m_sourcesLoaded = false;

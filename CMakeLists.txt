@@ -8,7 +8,11 @@ option(APP_STORE_USE_NORD_TOOLKIT "Preview the Linux store with the portable Nor
 add_library(app-store-toolkit INTERFACE)
 if(APP_STORE_USE_NORD_TOOLKIT)
     find_package(NordToolkit CONFIG REQUIRED)
-    target_link_libraries(app-store-toolkit INTERFACE Nord::Toolkit Nord::ToolkitBase)
+    find_package(SDL3 CONFIG REQUIRED)
+    add_library(app-store-linux-appearance STATIC src/linux_appearance.cpp)
+    target_compile_features(app-store-linux-appearance PRIVATE cxx_std_20)
+    target_link_libraries(app-store-linux-appearance PRIVATE SDL3::SDL3 PUBLIC Nord::Toolkit Nord::ToolkitBase)
+    target_link_libraries(app-store-toolkit INTERFACE app-store-linux-appearance)
     target_compile_definitions(app-store-toolkit INTERFACE APP_STORE_USE_NORD_TOOLKIT=1)
 else()
     find_package(CutefishToolkit REQUIRED)
@@ -66,6 +70,13 @@ install(
 option(APP_STORE_BUILD_NATIVE_TEST "Build the native headless integration test" OFF)
 
 if(APP_STORE_BUILD_NATIVE_TEST)
+
+    if(APP_STORE_USE_NORD_TOOLKIT)
+        add_executable(cutefish-app-store-appearance-smoke tests/native_appearance.cpp)
+        target_compile_features(cutefish-app-store-appearance-smoke PRIVATE cxx_std_20)
+        target_compile_options(cutefish-app-store-appearance-smoke PRIVATE -UNDEBUG)
+        target_link_libraries(cutefish-app-store-appearance-smoke PRIVATE app-store-toolkit SDL3::SDL3)
+    endif()
 
     add_executable(cutefish-app-store-permissions-smoke tests/native_permissions.cpp)
     target_compile_features(cutefish-app-store-permissions-smoke PRIVATE cxx_std_20)

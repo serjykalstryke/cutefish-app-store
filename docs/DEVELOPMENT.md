@@ -85,8 +85,12 @@ Use the `.deb` if you want APT to track and remove installed files.
 The standard build still uses Cutefish Toolkit. Set `APP_STORE_USE_NORD_TOOLKIT`
 to build the same frontend and native tests with the portable Nord Toolkit
 and SDL3. This keeps the existing Linux backend, preferences and update source.
+The Linux store selects the toolkit's flat Cutefish style, uses the system
+sans-serif font and follows the desktop's light or dark mode when SDL reports
+one. These choices apply only to this process. The store leaves the NordOS
+appearance settings and other toolkit applications alone.
 
-Use a **Debian 13 amd64** build environment with `dpkg-dev` and the portable
+Use a **Debian 13 amd64** build environment with `dpkg-dev`, `libsdl3-dev` and the portable
 Linux Nord SDK built from `58f6348fab641fc7b7d3eef1953eab4706b4b0fa`. The
 original Preview 1 SDK predates the zoom cursor and window header APIs.
 Set `NORD_SDK` to the SDK prefix containing `include` and `lib`.
@@ -98,6 +102,7 @@ cmake -S . -B build-nord -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$NORD_SDK" -DAPP_STORE_USE_NORD_TOOLKIT=ON \
     -DAPP_STORE_BUILD_NATIVE_TEST=ON
 cmake --build build-nord --parallel 4
+./build-nord/cutefish-app-store-appearance-smoke
 APP_STORE_REMOVAL_FIXTURE=1 ./build-nord/cutefish-app-store-search-smoke
 stage="$(mktemp -d)"
 DESTDIR="$stage" cmake --install build-nord
@@ -105,6 +110,11 @@ CUTEFISH_APP_STORE_BRANDING="$stage/usr/share/cutefish-app-store/branding.json" 
     "$stage/usr/bin/cutefish-app-store" --preview --screenshot "$stage/catalog.png"
 python3 scripts/package.py "$stage/usr/bin/cutefish-app-store" --nord-preview
 ```
+
+The appearance test starts SDL offscreen to exercise desktop theme loading
+and changes. Run it with `--windowed` in a desktop session to check the actual
+window. Both modes save `work/appearance-fixture/desktop.png`. The ordinary
+`--screenshot` option skips SDL startup.
 
 The preview package uses the existing package name with a local `+nord1`
 suffix so a disposable test system can upgrade from 0.14.0. It includes

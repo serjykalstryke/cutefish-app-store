@@ -106,7 +106,7 @@ static void checkScaledCatalog(ui::Application &app, bool portrait)
     auto *title = text(header, "App Catalog");
     assert(title && title->mapToWindow({0, 0}).x >= header->leadingInset());
     const double titleCenter = title->mapToWindow({0, title->geometry().height / 2}).y;
-    assert(std::abs(titleCenter - header->buttonsTop() - ui::window_controls::kButton / 2) <= 1);
+    assert(std::abs(titleCenter - header->buttonsTop() - StoreFrame::ControlSize / 2) <= 1);
 
     auto *next = findView<ui::Button>(root, [](auto *button) { return button->toolTip() == "Next featured apps"; });
     assert(next && next->geometry().width >= 40 && next->geometry().height >= 40);
