@@ -58,7 +58,7 @@ int main(int argc,char** argv){
         else if (stage == 4 && text(root, "Identifier  new-30"))
         {
             // Switching apps and resizing the panes must keep the same result in view.
-            for (double width : {1200, 1000, 1440, 1200})
+            for (double width : {1200, 1000, 960, 600, 1440, 1200})
             {
                 window.resize({width, 850});
                 window.grab();

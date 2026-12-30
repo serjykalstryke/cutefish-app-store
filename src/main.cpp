@@ -65,7 +65,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.12.0"
+#define APP_STORE_VERSION "0.12.1"
 #endif
 
 static J branding()
@@ -352,6 +352,148 @@ protected:
     }
 };
 
+// Window and work-area sizes are already in logical pixels. Cutefish handles
+// the scale factor when rendering the controls and text.
+static ui::SizeF fitToArea(ui::SizeF result, ui::SizeF available)
+{
+    if (available.width > 0)
+        result.width = std::min(result.width, available.width);
+    if (available.height > 0)
+        result.height = std::min(result.height, available.height);
+    return result;
+}
+
+class StoreFrame : public ui::View
+{
+  public:
+    explicit StoreFrame(ui::Window &window)
+    {
+        sidebar = addChild<SidebarSurface>(window);
+        sidebar->setMargins({0, HeaderHeight, 0, 0});
+        content = addChild<ContentSurface>();
+        tabs = content->addChild<ui::SegmentedControl>();
+        tabs->setContentHeight(38);
+        size(tabs, -1, 42, true);
+
+        // Use the same 40 px title bar and native window button insets as
+        // Settings and Files. Only the title row moves when the sidebar folds.
+        m_header = addChild<ui::WindowHeader>(HeaderHeight);
+        m_header->setContentUnderButtons(true);
+        titleLine = m_header->setContent<ui::Row>();
+        titleLine->setSpacing(10);
+    }
+
+    SidebarSurface *sidebar;
+    ContentSurface *content;
+    ui::SegmentedControl *tabs;
+    ui::Row *titleLine;
+
+  protected:
+    void layout() override
+    {
+        const auto bounds = localRect();
+        const bool compact = bounds.width < 1000 || bounds.height < 700;
+        const double margin = compact ? 12 : 26;
+        double sidebarWidth = 192;
+        if (bounds.width < 960)
+            sidebarWidth = 0;
+        else if (bounds.width < 1000)
+            sidebarWidth = 184;
+
+        sidebar->setVisible(sidebarWidth > 0);
+        tabs->setVisible(sidebarWidth == 0);
+        sidebar->setGeometry({0, 0, sidebarWidth, bounds.height});
+        content->setMargins({margin, HeaderHeight, margin, compact ? 8.0 : 18.0});
+        content->setSpacing(compact ? 8 : 14);
+        content->setGeometry({sidebarWidth, 0, bounds.width - sidebarWidth, bounds.height});
+
+        m_header->setGeometry({0, 0, bounds.width, HeaderHeight});
+        const double titleStart = sidebarWidth > 0 ? sidebarWidth + margin : 100;
+        titleLine->setMargins({titleStart, 0, margin, 0});
+    }
+
+  private:
+    static constexpr double HeaderHeight = 40;
+    ui::WindowHeader *m_header;
+};
+
+// Keep the same scroll views alive when the window rotates. On a narrow
+// screen the list stays above the selected app, with independent scrolling.
+class CatalogWorkspace : public ui::RowLayout
+{
+  public:
+    CatalogWorkspace()
+    {
+        results = addChild<ui::ScrollView>();
+        details = addChild<ui::ScrollView>();
+
+        // Preserve the original split at 1000 px. At the default 1200 px,
+        // the two panes share 938 px after the sidebar, margins and gap.
+        ui::LayoutHints resultsHints;
+        resultsHints.fillWidth = true;
+        resultsHints.fillHeight = true;
+        resultsHints.minimumWidth = 326;
+        resultsHints.preferredWidth = 378;
+        results->setLayoutHints(resultsHints);
+
+        ui::LayoutHints detailHints;
+        detailHints.fillWidth = true;
+        detailHints.fillHeight = true;
+        detailHints.minimumWidth = 412;
+        detailHints.preferredWidth = 560;
+        detailHints.maximumWidth = 600;
+        details->setLayoutHints(detailHints);
+    }
+
+    ui::ScrollView *results;
+    ui::ScrollView *details;
+
+  protected:
+    void layout() override
+    {
+        const auto bounds = localRect();
+        if (!details->isVisible())
+        {
+            results->setGeometry(bounds);
+            return;
+        }
+
+        const double paneMinimum = results->layoutHints().minimumWidth + details->layoutHints().minimumWidth;
+        if (bounds.width >= paneMinimum + 12)
+        {
+            setSpacing(bounds.width >= paneMinimum + 18 ? 18 : 12);
+            ui::RowLayout::layout();
+            return;
+        }
+
+        const double gap = std::min(10.0, bounds.height);
+        const double listHeight = std::round((bounds.height - gap) * 0.36);
+        results->setGeometry({0, 0, bounds.width, listHeight});
+        details->setGeometry({0, listHeight + gap, bounds.width, bounds.height - listHeight - gap});
+    }
+};
+
+class ResponsiveGrid : public ui::Grid
+{
+  public:
+    ResponsiveGrid(int columns, double breakpoint) : ui::Grid(columns), m_columns(columns), m_breakpoint(breakpoint)
+    {
+    }
+
+  protected:
+    void layout() override
+    {
+        const int count = geometry().width < m_breakpoint ? 2 : m_columns;
+        if (count != columns())
+            setColumns(count);
+        ui::Grid::layout();
+    }
+
+  private:
+    int m_columns;
+    double m_breakpoint;
+};
+
 class Panel : public ui::Column
 {
   public:
@@ -376,10 +518,51 @@ class Panel : public ui::Column
     double m_radius;
 };
 
-class UpdateOperation : public ui::DialogWindow
+// Reserve a small gutter around the dialog. Let its scroll view or image
+// absorb any height reduction so the action buttons stay on screen.
+class StoreDialog : public ui::DialogWindow
 {
   public:
-    UpdateOperation(ui::Window *parent, const J &plan) : ui::DialogWindow(parent, "Software updates", 620)
+    StoreDialog(ui::Window *parent, const std::string &title, double width)
+        : ui::DialogWindow(parent, title, std::min(width, parent->size().width - 24))
+    {
+        // Before content is attached, the root measures just the toolkit's header and padding.
+        const double chrome = window()->contentView()->heightForWidth(width);
+        m_bodyHeight = parent->size().height - chrome - 24;
+    }
+
+    ui::Column *createBody()
+    {
+        auto *body = setContent<Body>(m_bodyHeight);
+        body->setMargins(ui::Margins::all(m_bodyHeight < 500 ? 12 : 20));
+        body->setSpacing(m_bodyHeight < 500 ? 8 : 14);
+        return body;
+    }
+
+  private:
+    class Body : public ui::Column
+    {
+      public:
+        explicit Body(double limit) : m_limit(limit)
+        {
+        }
+
+        double heightForWidth(double width) const override
+        {
+            return std::min(m_limit, ui::Column::heightForWidth(width));
+        }
+
+      private:
+        double m_limit;
+    };
+
+    double m_bodyHeight;
+};
+
+class UpdateOperation : public StoreDialog
+{
+  public:
+    UpdateOperation(ui::Window *parent, const J &plan) : StoreDialog(parent, "Software updates", 620)
     {
         setCloseVisible(false);
         window()->onCloseRequested = [this]
@@ -388,13 +571,11 @@ class UpdateOperation : public ui::DialogWindow
                 close();
         };
 
-        auto *content = setContent<ui::Column>();
-        content->setSpacing(14);
-        content->setMargins(ui::Margins::all(20));
+        auto *content = createBody();
         m_heading = label(content, "Applying updates", 22, 700, true);
         m_summary = label(content, "Checking the reviewed updates…", 13, 400, true);
         m_scroll = content->addChild<ui::ScrollView>();
-        size(m_scroll, -1, 270, true);
+        size(m_scroll, -1, 270, true, true);
 
         auto *sources = m_scroll->setContent<ui::Column>();
         sources->setSpacing(10);
@@ -828,20 +1009,17 @@ class FeaturedCard : public ui::Button
     explicit FeaturedCard(const J &item) : ui::Button("")
     {
         m_content = addChild<ui::Column>();
-        m_content->setMargins(ui::Margins::all(18));
         m_content->setSpacing(12);
 
-        auto *heading = m_content->addChild<ui::Row>();
-        heading->setSpacing(12);
-        size(heading, -1, 48, true);
+        m_heading = m_content->addChild<ui::Row>();
+        size(m_heading, -1, 48, true);
 
-        m_icon = heading->addChild<ui::IconImage>(str(item, "icon"), 48);
+        m_icon = m_heading->addChild<ui::IconImage>(str(item, "icon"), 48);
         m_icon->setFallbackName("application-x-executable");
-        size(m_icon, 48, 48);
 
-        auto *name = label(heading, str(item, "feature_name"), 17, 650, true);
-        name->setMaximumLineCount(2);
-        size(name, -1, -1, true);
+        m_name = label(m_heading, str(item, "feature_name"), 17, 650, true);
+        m_name->setMaximumLineCount(2);
+        size(m_name, -1, -1, true);
 
         m_summary = label(m_content, str(item, "summary"), 12, 400, true);
         m_summary->setMaximumLineCount(2);
@@ -867,6 +1045,12 @@ class FeaturedCard : public ui::Button
   protected:
     void layout() override
     {
+        const bool compact = geometry().width < 220;
+        const double iconSize = compact ? 34 : 48;
+        m_content->setMargins(ui::Margins::all(compact ? 12 : 18));
+        m_heading->setSpacing(compact ? 8 : 12);
+        size(m_icon, iconSize, iconSize);
+        m_name->setFontSize(compact ? 14 : 17);
         m_content->setGeometry(localRect());
     }
 
@@ -898,6 +1082,8 @@ class FeaturedCard : public ui::Button
 
   private:
     ui::Column *m_content;
+    ui::Row *m_heading;
+    ui::Label *m_name;
     ui::IconImage *m_icon;
     ui::Label *m_summary, *m_source;
     bool m_hot = false;
@@ -952,9 +1138,10 @@ class AppStore
         m_projectUrl = brand["project_url"].toString("https://github.com/serjykalstryke/cutefish-app-store");
 
         m_window.setTitle(displayName);
-        m_window.setMinimumSize({1000, 700});
-        m_window.resize({1200, 850});
+        m_window.setMinimumSize({540, 460});
         m_window.setRestoreId("main");
+        // Cutefish also fits restored sizes to bounds that arrive with the first Wayland configure.
+        m_window.setRestoresSize("main");
         m_window.setBackgroundColor(
             ui::ColorRecipe(ui::Theme::current().background.withAlpha(0)));
 
@@ -983,19 +1170,15 @@ class AppStore
                     inspect(*p);
         };
 
-        auto *body = drop->addChild<ui::Row>();
-        size(body, -1, -1, true, true);
+        auto *frame = drop->addChild<StoreFrame>(m_window);
+        m_tabs = frame->tabs;
+        m_tabs->onCurrentChanged = [this](int index)
+        {
+            if (index >= 0 && static_cast<size_t>(index) < m_navPages.size())
+                navigate(m_navPages[index]);
+        };
 
-        auto *sideSurface = body->addChild<SidebarSurface>(m_window);
-        size(sideSurface, 192, -1, false, true);
-        sideSurface->setMargins(ui::Margins::all(0));
-
-        auto *windowControls = sideSurface->addChild<ui::WindowHeader>(48);
-        windowControls->setButtonsCentered(true);
-        windowControls->setButtonMargin(14);
-        size(windowControls, -1, 48, true);
-
-        auto *sidebar = sideSurface->addChild<ui::Column>();
+        auto *sidebar = frame->sidebar->addChild<ui::Column>();
         size(sidebar, -1, -1, true, true);
         sidebar->setMargins({16, 10, 16, 18});
         sidebar->setSpacing(12);
@@ -1009,49 +1192,33 @@ class AppStore
         label(brandRow, brand["sidebar_name"].toString("App Store"), 16, 650, true);
         size(sidebar->addChild<ui::View>(), -1, 8);
 
-        for (const auto &entry : std::vector<std::vector<std::string>>{{"Catalog", "discover", "grid"},
-                                                                       {"Installed", "installed", "list"},
-                                                                       {"Install from File", "files", "folder"}})
+        std::vector<std::string> tabLabels;
+        auto addSection = [this, sidebar, &tabLabels](const std::string &page, const std::string &title,
+                                                      const std::string &icon, const std::string &shortTitle = "")
         {
-            auto *button = sidebar->addChild<NavigationItem>(entry[0], entry[2]);
-            button->onClicked = [this, page = entry[1]] { navigate(page); };
+            auto *button = sidebar->addChild<NavigationItem>(title, icon);
+            button->onClicked = [this, page] { navigate(page); };
             m_nav.push_back(button);
-            m_navPages.push_back(entry[1]);
-        }
+            m_navPages.push_back(page);
+            tabLabels.push_back(shortTitle.empty() ? title : shortTitle);
+        };
 
+        addSection("discover", "Catalog", "grid");
+        addSection("installed", "Installed", "list");
+        addSection("files", "Install from File", "folder", "From File");
         sidebar->addStretch();
+        addSection("settings", "Settings", "app-store-settings");
+        addSection("about", "About", "info");
+        m_tabs->setItems(std::move(tabLabels));
 
-        auto *settings = sidebar->addChild<NavigationItem>("Settings", "app-store-settings");
-        settings->onClicked = [this] { navigate("settings"); };
-        m_nav.push_back(settings);
-        m_navPages.push_back("settings");
-
-        auto *about = sidebar->addChild<NavigationItem>("About", "info");
-        about->onClicked = [this] { navigate("about"); };
-        m_nav.push_back(about);
-        m_navPages.push_back("about");
-
-        auto *main = body->addChild<ContentSurface>();
-        size(main, -1, -1, true, true);
-        main->setMargins({26, 0, 26, 18});
-        main->setSpacing(14);
-
-        auto *header = main->addChild<ui::WindowHeader>(38);
-        size(header, -1, 38, true);
-        header->setCloseVisible(false);
-        header->setMinimizeVisible(false);
-        header->setMaximizeVisible(false);
-
-        auto *titleLine = main->addChild<ui::Row>();
-        titleLine->setSpacing(12);
-        size(titleLine, -1, -1, true);
-
+        auto *main = frame->content;
+        auto *titleLine = frame->titleLine;
         m_back = titleLine->addChild<ui::Button>("← Back");
-        size(m_back, 86, 34);
+        size(m_back, 78, 30);
         m_back->setToolTip("Back to App Catalog");
         m_back->onClicked = [this] { backToCatalog(); };
 
-        m_title = label(titleLine, "App Catalog", 28, 700);
+        m_title = label(titleLine, "App Catalog", 10.0 * 4 / 3, 600);
         m_subtitle = label(main, "Find apps across your configured software sources.", 13);
         m_subtitle->setColor(ui::ColorId::DisabledText);
 
@@ -1097,53 +1264,37 @@ class AppStore
         m_lastUpdateCheck->setColor(ui::ColorId::DisabledText);
         m_lastUpdateCheck->setVisible(false);
 
-        auto *management = m_managementControls->addChild<ui::Row>();
-        management->setSpacing(10);
-        size(management, -1, 36, true);
+        auto *management = m_managementControls->addChild<ResponsiveGrid>(4, 650);
+        management->setColumnSpacing(10);
+        management->setRowSpacing(8);
+        size(management, -1, -1, true);
 
         m_softwareView = management->addChild<ui::ComboBox>(std::vector<std::string>{"Applications", "All software"});
         m_softwareView->setCurrentIndex(0);
-        size(m_softwareView, 160, 36);
+        size(m_softwareView, -1, 38, true);
         m_softwareView->onActivated = [this](int) { showLibrary(); };
 
         m_updateFilter = management->addChild<ui::ComboBox>(std::vector<std::string>{"All installed", "Updates only"});
         m_updateFilter->setCurrentIndex(0);
-        size(m_updateFilter, 150, 36);
+        size(m_updateFilter, -1, 38, true);
         m_updateFilter->onActivated = [this](int) { showLibrary(); };
-        management->addStretch();
 
         m_updateHistory = management->addChild<ui::Button>("Update History");
-        size(m_updateHistory, 126, 36);
+        size(m_updateHistory, -1, 38, true);
         m_updateHistory->onClicked = [this] { showUpdateHistory(); };
         m_updateHistory->setEnabled(!m_preview);
 
         m_updateAll = management->addChild<ui::DialogButton>("Update All", true);
+        size(m_updateAll, -1, 38, true);
         m_updateAll->setEnabled(false);
         m_updateAll->onClicked = [this] { prepareAllUpdates(); };
 
-        auto *workspace = main->addChild<ui::RowLayout>();
-        workspace->setSpacing(18);
+        auto *workspace = main->addChild<CatalogWorkspace>();
         size(workspace, -1, -1, true, true);
 
-        // Preserve the original split at 1000 px. At the default 1200 px,
-        // the two panes share 938 px after the sidebar, margins and gap.
-        ui::LayoutHints resultsHints;
-        resultsHints.fillWidth = true;
-        resultsHints.fillHeight = true;
-        resultsHints.minimumWidth = 326;
-        resultsHints.preferredWidth = 378;
-        m_list = workspace->addChild<ui::ScrollView>();
-        m_list->setLayoutHints(resultsHints);
+        m_list = workspace->results;
+        m_detail = workspace->details;
         m_list->onScrolled = [this] { m_iconDebounce.start(80ms); };
-
-        ui::LayoutHints detailHints;
-        detailHints.fillWidth = true;
-        detailHints.fillHeight = true;
-        detailHints.minimumWidth = 412;
-        detailHints.preferredWidth = 560;
-        detailHints.maximumWidth = 600;
-        m_detail = workspace->addChild<ui::ScrollView>();
-        m_detail->setLayoutHints(detailHints);
 
         m_warnings = label(main, "", 11, 400, true);
         m_warnings->setMaximumLineCount(3);
@@ -1255,6 +1406,11 @@ class AppStore
 
     void show()
     {
+        auto initial = fitToArea({1200, 850}, m_window.availableSize());
+        const auto screens = m_app.screens();
+        if (screens.size() == 1)
+            initial = fitToArea(initial, screens.front().workArea.size());
+        m_window.resize(initial);
         m_window.show();
     }
 
@@ -1297,6 +1453,7 @@ class AppStore
         m_bar->setVisible(value);
         m_bar->setIndeterminate(value);
 
+        m_tabs->setEnabled(!value);
         for (auto *b : m_nav)
             b->setEnabled(!value);
 
@@ -1556,7 +1713,12 @@ class AppStore
     void updateNavigation()
     {
         for (size_t i = 0; i < m_nav.size(); i++)
-            m_nav[i]->setSelected(m_navPages[i] == m_page);
+        {
+            const bool selected = m_navPages[i] == m_page;
+            m_nav[i]->setSelected(selected);
+            if (selected)
+                m_tabs->setCurrentIndex(static_cast<int>(i));
+        }
     }
 
     void reloadView()
@@ -2068,11 +2230,9 @@ class AppStore
         request(J::object({{"op", "update_history"}}),
                 [this](const J &result)
                 {
-                    m_history = std::make_unique<ui::DialogWindow>(&m_window, "Update History", 620);
+                    m_history = std::make_unique<StoreDialog>(&m_window, "Update History", 620);
 
-                    auto *content = m_history->setContent<ui::Column>();
-                    content->setSpacing(14);
-                    content->setMargins(ui::Margins::all(20));
+                    auto *content = m_history->createBody();
 
                     const auto warning = str(result, "warning");
                     if (!warning.empty())
@@ -2087,7 +2247,7 @@ class AppStore
                     else
                     {
                         auto *scroll = content->addChild<ui::ScrollView>();
-                        size(scroll, -1, entries.size() == 1 ? 220 : 330, true);
+                        size(scroll, -1, entries.size() == 1 ? 220 : 330, true, true);
                         auto *records = scroll->setContent<ui::Column>();
                         records->setSpacing(10);
 
@@ -2147,16 +2307,14 @@ class AppStore
                         return;
                     }
 
-                    m_review = std::make_unique<ui::DialogWindow>(&m_window, "Review all software updates", 690);
+                    m_review = std::make_unique<StoreDialog>(&m_window, "Review all software updates", 690);
 
-                    auto *content = m_review->setContent<ui::Column>();
-                    content->setSpacing(14);
-                    content->setMargins(ui::Margins::all(20));
+                    auto *content = m_review->createBody();
                     label(content, "Update all software", 22, 700, true);
                     label(content, str(plan, "note"), 12, 400, true);
 
                     auto *scroll = content->addChild<ui::ScrollView>();
-                    size(scroll, -1, 380, true);
+                    size(scroll, -1, 380, true, true);
 
                     auto *changes = scroll->setContent<ui::Column>();
                     changes->setSpacing(10);
@@ -2531,13 +2689,13 @@ class AppStore
         if (!m_featured.empty())
         {
             auto *previous = heading->addChild<ui::Button>("‹");
-            size(previous, 32, 30);
+            size(previous, 42, 40);
             previous->setToolTip("Previous featured apps");
             previous->setEnabled(m_featuredPage > 0);
             size(label(heading, std::to_string(m_featuredPage + 1) + " / " + std::to_string(pages), 11), 42, -1);
 
             auto *next = heading->addChild<ui::Button>("›");
-            size(next, 32, 30);
+            size(next, 42, 40);
             next->setToolTip("Next featured apps");
             next->setEnabled(m_featuredPage + 1 < pages);
 
@@ -2593,7 +2751,7 @@ class AppStore
 
         label(content, "Explore categories", 19, 650);
 
-        auto *categories = content->addChild<ui::Grid>(3);
+        auto *categories = content->addChild<ResponsiveGrid>(3, 680);
         categories->setColumnSpacing(12);
         categories->setRowSpacing(12);
         size(categories, -1, -1, true);
@@ -2857,15 +3015,13 @@ class AppStore
                 [this](const J &result)
                 {
                     auto plan = result["plan"];
-                    m_review = std::make_unique<ui::DialogWindow>(&m_window, "Review software source", 640);
+                    m_review = std::make_unique<StoreDialog>(&m_window, "Review software source", 640);
 
-                    auto *content = m_review->setContent<ui::Column>();
-                    content->setSpacing(16);
-                    content->setMargins(ui::Margins::all(20));
+                    auto *content = m_review->createBody();
                     label(content, str(plan, "title"), 20, 650, true);
 
                     auto *scroll = content->addChild<ui::ScrollView>();
-                    size(scroll, -1, 240, true);
+                    size(scroll, -1, 240, true, true);
                     label(scroll->setContent<ui::Column>(), str(plan, "note"), 13, 400, true);
 
                     auto *actions = content->addChild<ui::Row>();
@@ -2897,11 +3053,9 @@ class AppStore
 
     void addFlatpakDialog()
     {
-        m_review = std::make_unique<ui::DialogWindow>(&m_window, "Add Flatpak Source", 620);
+        m_review = std::make_unique<StoreDialog>(&m_window, "Add Flatpak Source", 620);
 
-        auto *content = m_review->setContent<ui::Column>();
-        content->setSpacing(14);
-        content->setMargins(ui::Margins::all(20));
+        auto *content = m_review->createBody();
         label(content, "Choose a signed Flatpak repository", 19, 650, true);
 
         auto *presets = content->addChild<ui::ComboBox>(
@@ -3051,15 +3205,13 @@ class AppStore
                 [this](const J &result)
                 {
                     auto plan = result["plan"];
-                    m_review = std::make_unique<ui::DialogWindow>(&m_window, "Review Debian release sources", 720);
+                    m_review = std::make_unique<StoreDialog>(&m_window, "Review Debian release sources", 720);
 
-                    auto *content = m_review->setContent<ui::Column>();
-                    content->setSpacing(14);
-                    content->setMargins(ui::Margins::all(20));
+                    auto *content = m_review->createBody();
                     label(content, str(plan, "title"), 21, 700, true);
 
                     auto *scroll = content->addChild<ui::ScrollView>();
-                    size(scroll, -1, 360, true);
+                    size(scroll, -1, 360, true, true);
 
                     auto *details = scroll->setContent<ui::Column>();
                     details->setSpacing(12);
@@ -4065,15 +4217,13 @@ class AppStore
 
     void screenshotDialog(const J::Array &shots, size_t index, const std::string &name)
     {
-        m_imageViewer = std::make_unique<ui::DialogWindow>(&m_window, name + " — Screenshot", 900);
+        m_imageViewer = std::make_unique<StoreDialog>(&m_window, name + " — Screenshot", 900);
         auto *viewer = m_imageViewer.get();
-        auto *content = viewer->setContent<ui::Column>();
-        content->setMargins(ui::Margins::all(18));
-        content->setSpacing(12);
+        auto *content = viewer->createBody();
 
         auto *image = content->addChild<ui::ImageView>(str(shots[index], "path"));
         image->setFillMode(ui::ImageView::FillMode::PreserveAspectFit);
-        size(image, -1, 450, true);
+        size(image, -1, 450, true, true);
 
         // The search may refresh behind the dialog. Its controls own a
         // separate position and never call back into the original panel.
@@ -4156,8 +4306,7 @@ class AppStore
             }),
             [this, item](const J &result)
             {
-                m_permissions = std::make_unique<ui::DialogWindow>(
-                    &m_window, str(item, "name") + " — Permissions", 540);
+                m_permissions = std::make_unique<StoreDialog>(&m_window, str(item, "name") + " — Permissions", 540);
 
                 m_permissions->setCloseVisible(false);
                 m_permissions->window()->onCloseRequested = [this]
@@ -4175,9 +4324,7 @@ class AppStore
         const J &item, const J &result,
         const std::string &notice = "")
     {
-        auto *content = m_permissions->setContent<ui::Column>();
-        content->setMargins(ui::Margins::all(20));
-        content->setSpacing(14);
+        auto *content = m_permissions->createBody();
 
         label(content, "Application permissions", 20, 650, true);
         const bool flatpak = str(item, "source") == "flatpak";
@@ -4211,7 +4358,7 @@ class AppStore
         else
         {
             auto *scroll = content->addChild<ui::ScrollView>();
-            size(scroll, -1, 330, true);
+            size(scroll, -1, 330, true, true);
 
             auto *rows = scroll->setContent<ui::Column>();
             rows->setSpacing(8);
@@ -4307,9 +4454,7 @@ class AppStore
         if (m_busy || m_transactionProcess)
             return;
 
-        auto *content = m_permissions->setContent<ui::Column>();
-        content->setMargins(ui::Margins::all(20));
-        content->setSpacing(14);
+        auto *content = m_permissions->createBody();
 
         label(content, "Reset permission overrides?", 20, 650, true);
 
@@ -4521,9 +4666,7 @@ class AppStore
 
     void showPermissionProgress(const std::string &text)
     {
-        auto *content = m_permissions->setContent<ui::Column>();
-        content->setMargins(ui::Margins::all(20));
-        content->setSpacing(14);
+        auto *content = m_permissions->createBody();
 
         label(content, text, 16, 650, true);
         label(content,
@@ -5014,15 +5157,13 @@ class AppStore
                 [this](const J &result)
                 {
                     J plan = result["plan"];
-                    m_review = std::make_unique<ui::DialogWindow>(&m_window, "Review software changes", 620);
+                    m_review = std::make_unique<StoreDialog>(&m_window, "Review software changes", 620);
 
-                    auto *content = m_review->setContent<ui::Column>();
-                    content->setSpacing(14);
-                    content->setMargins(ui::Margins::all(20));
+                    auto *content = m_review->createBody();
                     label(content, str(plan["target"], "name"), 21, 700, true);
 
                     auto *scroll = content->addChild<ui::ScrollView>();
-                    size(scroll, -1, 340, true);
+                    size(scroll, -1, 340, true, true);
 
                     auto *changes = scroll->setContent<ui::Column>();
                     changes->setSpacing(10);
@@ -5136,6 +5277,7 @@ class AppStore
     ui::Label *m_transactionStatus;
     ui::ProgressBar *m_transactionBar;
     ui::ScrollView *m_list, *m_detail;
+    ui::SegmentedControl *m_tabs;
     std::vector<NavigationItem *> m_nav;
     std::vector<std::string> m_navPages;
     std::vector<AppRow *> m_rows;
@@ -5156,8 +5298,8 @@ class AppStore
     std::unique_ptr<ui::FileChooser> m_chooser;
     std::unique_ptr<UpdateOperation> m_updateOperation;
     std::unique_ptr<ui::ConfirmDialog> m_message;
-    std::unique_ptr<ui::DialogWindow> m_review, m_imageViewer, m_history;
-    std::unique_ptr<ui::DialogWindow> m_permissions;
+    std::unique_ptr<StoreDialog> m_review, m_imageViewer, m_history;
+    std::unique_ptr<StoreDialog> m_permissions;
 };
 
 int main(int argc, char **argv)

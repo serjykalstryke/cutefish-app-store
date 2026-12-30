@@ -20,6 +20,11 @@ before continuing.
 
 ## Find and install an app
 
+In a narrow window, the sidebar moves to a row of tabs at the top.
+App details appear below the results when the two panes no longer fit
+side by side. You can scroll each pane independently and select another
+app without leaving your search.
+
 1. Open **Catalog** and search by name or category. Try `Krita` for a specific
    app or `image editors` to compare alternatives. Results under **Checking
    availability…** are local previews of Debian, Flatpak, AppImage and previously

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.1 — 2026-12-29
+
+- Fit the window between the Cutefish panel and dock on small or scaled
+  displays, including when reopening a window saved on a larger screen.
+- Align the title and window controls with Cutefish Settings and Files.
+- Use tabs on narrow windows and show app details below the results when
+  both panes cannot fit side by side. Keep the selection and scroll position.
+- Keep screenshot controls and software review actions within reach on
+  shorter displays.
+
 ## 0.12.0 — 2026-12-29
 
 - Search the local AppImageHub index without rescanning the entire catalog
