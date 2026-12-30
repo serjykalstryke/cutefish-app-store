@@ -1534,7 +1534,7 @@ def appimage_feed(query=None):
         pass
 
     try:
-        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.13.0"})
+        req = urllib.request.Request(APPIMAGE_FEED, headers={"User-Agent": "cutefish-app-store/0.14.0"})
 
         with urllib.request.urlopen(req, timeout=20) as response:
             raw = response.read(CATALOG_MAX_BYTES + 1)
@@ -1957,7 +1957,178 @@ def pk_args(target, action, flags):
     return pk, "UpdatePackages" if action == "update" else "InstallPackages", "(tas)", (flags, [pid])
 
 
-def plan(target, action):
+def flatpak_removal_refs(F, GLib, installation, ref):
+    """Stop Flatpak at the review boundary, before authorization or removal."""
+    transaction = F.Transaction.new_for_installation(installation, None)
+    transaction.set_no_interaction(True)
+    transaction.add_uninstall(ref)
+    operations = []
+
+    def preview(tx):
+        operations.extend(tx.get_operations())
+        return False
+
+    transaction.connect('ready-pre-auth', preview)
+    transaction.connect('ready', preview)
+    try:
+        transaction.run(None)
+    except GLib.Error:
+        if not operations:
+            raise
+
+    refs = {op.get_ref() for op in operations}
+    if (ref not in refs or any(op.get_operation_type() != F.TransactionOperationType.UNINSTALL
+                              for op in operations)
+            or any(other != ref and not other.startswith('runtime/') for other in refs)):
+        raise AppStoreError('Flatpak could not confirm the removal list.')
+    return refs
+
+
+def flatpak_system_app_installations(F):
+    # Flatpak 1.16 can fail to open an uninitialized system repository, or
+    # silently skip an inaccessible one. Account for each configured app tree.
+    paths = run(['flatpak', '--installations']).splitlines()
+    if not paths or not all(Path(path).is_absolute() for path in paths):
+        raise AppStoreError('Could not enumerate Flatpak installations.')
+    populated = set()
+    for path in map(Path, paths):
+        try:
+            (path / 'app').stat()
+        except FileNotFoundError:
+            continue
+        populated.add(path.resolve(strict=True))
+    if not populated:
+        return []
+    systems = F.get_system_installations(None)
+    if not populated.issubset(Path(item.get_path().get_path()).resolve(strict=True) for item in systems):
+        raise AppStoreError('Could not read all system Flatpak installations.')
+    return systems
+
+
+def flatpak_data_blocker(F, ident):
+    # Branches, architectures and installations share one per-account data directory.
+    try:
+        installations = [F.Installation.new_user(None), *flatpak_system_app_installations(F)]
+        copies = sum(app.get_name() == ident for installation in installations
+                     for app in installation.list_installed_refs_by_kind(F.RefKind.APP, None))
+        if copies != 1:
+            return 'Another installation or branch may use these settings. Your data will be kept.'
+        if ident in run(['flatpak', 'ps', '--columns=application']).split():
+            return 'Close the running app and review removal again to delete its data.'
+        folder = Path.home() / '.var' / 'app' / ident
+        for path in (folder.parent.parent, folder.parent, folder):
+            if path.is_symlink() or (path.exists() and (not path.is_dir() or path.is_mount())):
+                return 'The data folder is a link, mount or unusual path. Your data will be kept.'
+    except Exception:
+        return 'Could not check all installed copies and running apps. Your data will be kept.'
+    return ''
+
+
+def flatpak_data_size(ident):
+    path = Path.home() / '.var' / 'app' / ident
+    if not path.exists():
+        return 0
+    try:
+        return int(run(['du', '-sx', '-B1', '--', str(path)], timeout=3).split()[0])
+    except (AppStoreError, OSError, ValueError, IndexError):
+        return None
+
+
+def removal_record(installed):
+    return dict(info='remove', id=installed.format_ref(), commit=installed.get_commit(),
+                remote=installed.get_origin(), size=installed.get_installed_size())
+
+
+def flatpak_removal_review(target, *, estimate_data):
+    F, GLib, installation = flatpak_api(target['scope'])
+    ref = flatpak_ref(target)
+    try:
+        installed = {item.format_ref(): item for item in installation.list_installed_refs(None)}
+        selected = installed.get(ref)
+        if (not selected or selected.get_origin() != target['remote']
+                or (target.get('installed_commit') and target['installed_commit'] != selected.get_commit())):
+            raise AppStoreError('This Flatpak installation changed. Reload the application before removing it.')
+
+        required = flatpak_removal_refs(F, GLib, installation, ref)
+        if not required.issubset(installed):
+            raise AppStoreError('Flatpak dependencies changed. Review removal again.')
+        changes = [removal_record(installed[item]) for item in sorted(required)]
+
+        # Only offer dependencies that become unused because of this removal.
+        # Flatpak handles pinned refs and shared runtimes in its dependency graph.
+        before = {item.format_ref() for item in installation.list_unused_refs(None, None)}
+        options = GLib.Variant('a{sv}', {'exclude-refs': GLib.Variant('as', sorted(required))})
+        after = {item.format_ref() for item in
+                 installation.list_unused_refs_with_options(None, None, options, None)}
+        unused = [removal_record(installed[item]) for item in sorted(after - before - required)
+                  if item.startswith('runtime/') and item in installed]
+        blocked = flatpak_data_blocker(F, target['id'])
+        return changes, dict(unused=unused, data_blocked=blocked,
+                             data_size=None if blocked or not estimate_data else flatpak_data_size(target['id']))
+    except GLib.Error as error:
+        raise AppStoreError('Unable to review Flatpak removal. ' + str(error)) from None
+
+
+def remove_unused_flatpaks(scope, reviewed):
+    # Recheck after uninstall. Never run a broad --unused sweep or expand the
+    # reviewed set to newly discovered extensions.
+    _, _, installation = flatpak_api(scope)
+    unused = {item.format_ref(): removal_record(item) for item in installation.list_unused_refs(None, None)}
+    if any(unused.get(item['id']) != item for item in reviewed):
+        raise AppStoreError('Dependency use changed. The optional runtime cleanup was skipped.')
+    stream_command(['flatpak', '--' + scope, 'uninstall', '--assumeyes', '--noninteractive',
+                    '--no-related', '--', *[item['id'] for item in reviewed]])
+
+
+def apply_flatpak_removal(current, options):
+    target = current['target']
+    cleanup = current['flatpak_removal']
+    if options is None:
+        options = dict(delete_data=False, remove_unused=False)
+    if (not isinstance(options, dict) or set(options) != {'delete_data', 'remove_unused'}
+            or not all(type(value) is bool for value in options.values())):
+        raise AppStoreError('Invalid Flatpak cleanup choices.')
+
+    scope, ident = target['scope'], target['id']
+    ref = flatpak_ref(target)
+    command = ['flatpak', '--' + scope, 'uninstall', '--assumeyes', '--noninteractive']
+    if options['delete_data']:
+        if cleanup['data_blocked']:
+            raise AppStoreError(cleanup['data_blocked'])
+        # Flatpak only deletes data after a successful uninstall. Never pass
+        # --delete-data without an exact app ref or alongside runtime refs.
+        command.append('--delete-data')
+
+    invalidate_update_check()
+    try:
+        stream_command(command + ['--', ref])
+    except AppStoreError as error:
+        if flatpak_installed(target) is not None:
+            raise
+        return dict(message='App removed. Flatpak reported a cleanup problem. ' + str(error),
+                    cleanup_warning=True, restart=False)
+
+    warnings = []
+    if options['delete_data']:
+        try:
+            # --delete-data resets portal grants but leaves user overrides.
+            run(['flatpak', 'override', '--user', '--reset', '--', ident])
+            if (Path.home() / '.var' / 'app' / ident).exists():
+                warnings.append('Some application data remains in your account.')
+        except (AppStoreError, OSError) as error:
+            warnings.append('Could not finish clearing your settings. ' + str(error))
+
+    if options['remove_unused'] and cleanup['unused']:
+        try:
+            remove_unused_flatpaks(scope, cleanup['unused'])
+        except Exception as error:
+            warnings.append('Some optional dependencies may remain. ' + str(error))
+
+    return dict(message='Application removed.' + ''.join('\n' + warning for warning in warnings),
+                cleanup_warning=bool(warnings), restart=False)
+
+
+def plan(target, action, *, estimate_data=True):
     validate_target(target)
 
     if action not in ("install", "remove", "update", "switch-channel") or action == "switch-channel" and target["source"] != "snap":
@@ -1967,6 +2138,7 @@ def plan(target, action):
     note = ""
     source = target["source"]
     flatpak_group = None
+    removal = None
 
     if source == "deb":
         pk, method, signature, args = pk_args(target, action, 4 | 2)
@@ -2002,11 +2174,12 @@ def plan(target, action):
             metadata = run(["flatpak", "--" + target["scope"], "remote-info", "--show-metadata", "--", target["remote"], ref])
             permissions = flatpak_permissions(metadata)
             note = "Flatpak may install shared runtimes and extensions. Application access declared by the publisher:\n" + permissions
-        else:
-            note = "Application data is kept when removing a Flatpak. Shared runtimes may also be updated."
-        changes = [{"info": action, "id": ref, "summary": target.get("name", target["id"])}]
-
-        if action == 'update':
+            changes = [{"info": action, "id": ref, "summary": target.get("name", target["id"])}]
+        elif action == 'remove':
+            changes, removal = flatpak_removal_review(target, estimate_data=estimate_data)
+            note = ('Remove the system installation for all users.' if target['scope'] == 'system'
+                    else 'Remove this installation from your account.')
+        elif action == 'update':
             selected = dict(target, arch=target.get('arch') or run(['flatpak', '--default-arch']).strip())
             available = management_flatpaks(updates=True, scopes=(target['scope'],))
             candidate = next((i for i in available if software_key(i)==software_key(selected)), None)
@@ -2078,6 +2251,8 @@ def plan(target, action):
         changes = [{"info": action, "id": target["id"], "summary": target.get("name", target["id"])}]
 
     result = dict(target=target, action=action, changes=sorted(changes, key=lambda x: (x["id"], x["info"])), note=note)
+    if removal is not None:
+        result['flatpak_removal'] = removal
     if flatpak_group is not None:
         result['flatpak_group'] = flatpak_group
     result["fingerprint"] = fingerprint(result)
@@ -2090,6 +2265,10 @@ def fingerprint(plan_data):
                    changes=[(c["id"], c["info"], c.get('remote', ''), c.get('commit', '')) for c in plan_data["changes"]], note=plan_data["note"],
                    transaction_targets=plan_data.get('flatpak_group', {}).get('targets', []))
 
+    if 'flatpak_removal' in plan_data:
+        removal = plan_data['flatpak_removal']
+        payload['optional_removals'] = changes_identity(removal['unused'])
+        payload['data_blocked'] = removal['data_blocked']
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -2583,14 +2762,17 @@ class UpdateJournal:
         self.save()
 
 
-def apply(approved):
+def apply(approved, flatpak_options=None):
     with mutation_lock() as history:
-        current = plan(approved["target"], approved["action"])
+        # Recheck blockers just before uninstall without rescanning the data folder.
+        current = plan(approved["target"], approved["action"], estimate_data=False)
 
         if current["fingerprint"] != approved.get("fingerprint"):
             raise AppStoreError("The software or dependency plan changed. Review the operation again.")
 
         target = current['target']
+        if 'flatpak_removal' in current:
+            return apply_flatpak_removal(current, flatpak_options)
         if current['action'] != 'update':
             if target['source'] != 'appimage':
                 invalidate_update_check()
@@ -2668,10 +2850,11 @@ def apply_software_plan(current, restarts, before_update=None):
             group = current['flatpak_group']
             before_update()
             flatpak_update_group(target['scope'], group['targets'], approved=group)
+        elif action == 'install':
+            stream_command(['flatpak', '--' + target['scope'], 'install', '--assumeyes', '--noninteractive',
+                            '--', target['remote'], flatpak_ref(target)])
         else:
-            args = ["flatpak", "--" + target["scope"], {"remove": "uninstall"}.get(action, action), "--assumeyes", "--noninteractive"]
-            args += ["--", target["remote"], flatpak_ref(target)] if action == "install" else ["--", flatpak_ref(target)]
-            stream_command(args)
+            raise AppStoreError('Review the Flatpak removal before applying it.')
     elif source == "snap":
         body = {"action": {"update": "refresh", "switch-channel": "refresh"}.get(action, action)}
         if action in ("install", "switch-channel"):
@@ -3827,7 +4010,7 @@ def cached_artwork(url):
     if not public_https(url, resolve=True):
         return stale
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.13.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.14.0'})
     try:
         with urllib.request.build_opener(ArtworkRedirect()).open(request, timeout=6) as response:
             raw = response.read(6 * 1024 * 1024 + 1)
@@ -5061,7 +5244,7 @@ def read_flatpak_repository(url):
     if not isinstance(url, str) or len(url) > 2048 or not public_https(url, resolve=True):
         raise AppStoreError('Enter a public HTTPS .flatpakrepo address without login credentials.')
 
-    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.13.0'})
+    request = urllib.request.Request(url, headers={'User-Agent': 'cutefish-app-store/0.14.0'})
 
     try:
         with urllib.request.build_opener(RepositoryRedirect()).open(request, timeout=25) as response:
@@ -5310,7 +5493,7 @@ def dispatch(request):
     if op == "plan":
         return {"plan": plan(request["target"], request["action"])}
     if op == "apply":
-        return apply(request["plan"])
+        return apply(request["plan"], request.get("flatpak_options"))
     if op == "refresh_flatpak":
         for scope in ("user", "system"):
             if run(["flatpak", "--" + scope, "remotes", "--columns=name"]).strip():

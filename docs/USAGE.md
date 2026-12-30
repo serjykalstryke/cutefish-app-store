@@ -91,6 +91,25 @@ then your preferred format order. **Use Default Source** clears one app’s
 exception. Changing the order leaves installed copies and their update sources
 in place. See [how preferences are stored](PREFERENCES.md).
 
+## Remove a Flatpak
+
+Under **Installed**, select the installation you want to remove and choose
+**Remove**. Check whether the installation is for your account or all users.
+The review lists the app and components that Flatpak removes with it.
+
+- **Remove unused runtimes and dependencies** is selected when the removal
+  leaves dependencies unused. Clear it if you plan to reuse them. Shared and
+  pinned runtimes and previously unused dependencies are left alone.
+- **Delete application data and settings** starts off. Select it to permanently
+  delete the app’s private files under `~/.var/app/<app-id>`, including local
+  saves and cache, and reset its permissions for your account. This leaves
+  documents outside that folder and other users’ settings alone. The option
+  is disabled if another installed copy shares the data, the app is running,
+  or App Store can’t verify that clearing the data is safe.
+
+Review the estimated savings, then choose **Remove** or **Remove and Delete
+Data**. Shared files can reduce the space you actually recover.
+
 ## Install a local file
 
 Drag a trusted `.deb` or AppImage into the window, or open **Install from File**
@@ -120,8 +139,9 @@ Debian and Flatpak versions of an app, check the source before choosing
    them. Review the full list before selecting **Apply Updates**.
 
 Debian reviews show the changes PackageKit proposes. Flatpak updates include
-required runtime changes, but Flatpak installs and removals may omit dependencies
-from the preview. Snap resolves supporting components when the operation starts.
+required runtime changes. [Flatpak removals](#remove-a-flatpak) show required
+components and optional cleanup. Flatpak installs may omit dependencies from
+the preview. Snap resolves supporting components when the operation starts.
 
 ### Manage Snap permissions
 

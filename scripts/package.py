@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Package an already-built native executable without installing anything."""
 import argparse
+import json
+import textwrap
 import os
 import re
 from pathlib import Path
@@ -57,7 +59,7 @@ if args.check_only:raise SystemExit(0)
 source=Path(__file__).resolve().parents[1]
 
 if args.output == None:
- args.output = Path('cutefish-app-store_0.13.0_' + arch + '.deb')
+ args.output = Path('cutefish-app-store_0.14.0_' + arch + '.deb')
 
 with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  root=Path(temp)
@@ -86,11 +88,14 @@ with tempfile.TemporaryDirectory(prefix='cutefish-app-store-package-') as temp:
  size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
  (root/'DEBIAN').mkdir()
  copy(source/'scripts/prerm','DEBIAN/prerm',True)
+ # Existing Store versions read the candidate package description from APT.
+ notes=json.loads((source/'data/branding.json').read_text())['release_notes']
+ notes=textwrap.fill(notes, width=76, initial_indent=' ', subsequent_indent=' ')
  (root/'DEBIAN/control').write_text(f'''Package: cutefish-app-store
-Version: 0.13.0
+Version: 0.14.0
 Architecture: {arch}
 Maintainer: App Store contributors
-Provides: cutefish-app-center (= 0.13.0)
+Provides: cutefish-app-center (= 0.14.0)
 Replaces: cutefish-app-center, cutefish-store
 Conflicts: cutefish-app-center, cutefish-store
 Section: admin
@@ -99,8 +104,11 @@ Installed-Size: {size}
 Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6 (>= 14), cutefish-toolkit (>= 1.0~git20261123214823), python3, python3-gi, libglib2.0-bin, xdg-utils, xdg-user-dirs, squashfs-tools, util-linux, packagekit, libpackagekit-glib2-18, appstream (>= 1.0), gir1.2-appstream-1.0, gir1.2-flatpak-1.0 (>= 1.14), apt-config-icons, pkexec, debian-archive-keyring, ca-certificates
 Recommends: flatpak, snapd, libfuse2t64
 Description: Native software manager for the current Cutefish desktop
- Initial prototype for Debian 13. Manages Debian packages through PackageKit,
- Flatpak and Snap apps through their own providers, and imported AppImages.
+ What's new in 0.14.0
+{notes}
+ .
+ Find, install and update software on Cutefish. Manage Debian packages,
+ Flatpak and Snap apps, and locally imported AppImages.
 ''')
  root.chmod(0o755)
  for directory in root.rglob("*"):

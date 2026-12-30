@@ -4,5 +4,6 @@
   "author": "David Stinnett",
   "distribution_label": "Debian 13",
   "icon": "org.cutefish.AppStore",
-  "project_url": "https://github.com/serjykalstryke/cutefish-app-store"
+  "project_url": "https://github.com/serjykalstryke/cutefish-app-store",
+  "release_notes": "When removing a Flatpak, you can now see how much space you may recover and which dependencies are no longer needed. Your data stays by default. Choose Delete application data and settings to clear saved data, cache and permissions for your account. If another installed copy shares that data, App Store keeps it safe."
 }

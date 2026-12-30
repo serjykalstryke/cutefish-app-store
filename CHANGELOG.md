@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0 — 2026-12-30
+
+- Review the Flatpak components to be removed and see estimated space savings
+  as you change your choices.
+- Remove runtimes and dependencies that the app no longer needs. You can keep
+  them by clearing the checkbox. Shared and pinned runtimes stay installed.
+- Keep saved data by default or choose to delete the app’s private files,
+  cache and permissions for your account. App Store protects data shared by
+  multiple installed copies.
+- Read the release notes in the App Store package description and on the About page.
+
 ## 0.13.0 — 2026-12-29
 
 - Enable the signed community APT source on first launch or in **Settings →

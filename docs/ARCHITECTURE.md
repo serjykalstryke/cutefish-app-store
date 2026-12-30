@@ -5,7 +5,7 @@
 The backend has four providers:
 
 - Debian: `apt-cache` and `dpkg-query` for read-only search/inventory; PackageKit D-Bus transactions for simulations and modifications. PackageKit's installed client library converts enum values instead of assuming values from another version. Debian 13's `SetHints(as)` is supported, along with newer dictionary hints.
-- Flatpak: CLI search/install/remove plus libflatpak GI inventory and reviewed update transactions. Explicit user/system scope, exact refs, origins and commits; no named installations yet.
+- Flatpak: CLI search/install/remove plus libflatpak GI inventory, removal previews and reviewed update transactions. Explicit user/system scope, exact refs, origins and commits; no named installations yet.
 - Snap: HTTP over the snapd Unix socket, `X-Allow-Interaction: true`, asynchronous change polling and explicit error handling.
 - AppImage: AppImageHub feed discovery with a 24-hour cache and a browser handoff; a content-addressed personal library under `$XDG_DATA_HOME/cutefish-app-store/appimages/<sha256>`, with atomic metadata/desktop-entry writes. A bounded `unsquashfs` reader extracts only embedded metadata/icon bytes; the AppImage runtime and application are never executed during import. Existing metadata is migrated once when the library is read.
 
@@ -16,6 +16,12 @@ Search ranks candidates before applying provider and global limits. Exact names/
 Flatpak search augments CLI results with desktop components from the existing per-scope, per-remote AppStream XML cache. Metadata candidates must join an exact available app ref (ID, architecture, branch, remote); each installation scope stays distinct. Legacy `desktop` components are accepted alongside `desktop-application`, while add-ons remain excluded. Debian reads OS-only XML/DEP-11 catalogs with libappstream, resolves repository-cached icons before installation, and falls back to APT names/summaries on minimal systems. Its pool excludes Flatpak and local desktop-file sources; metadata never changes the Debian transaction identity. The appstream and apt-config-icons packages let normal APT refreshes maintain that catalog and icon cache.
 
 Plans bind targets, operations, changes and permission notes with a fingerprint. Applying a plan recomputes it and rejects a mismatch. This guards stale UI state; it is not an authorization token. Polkit/package services enforce authorization independently. A per-user advisory lock prevents App Store from starting simultaneous modifications. Other package tools can still operate; package-manager locks remain authoritative.
+
+A Flatpak removal preview stops before authorization. It compares Flatpak’s
+unused references with and without the selected app and its related components.
+After a successful uninstall, cleanup rechecks the reviewed runtimes and skips
+them if their identity or usage changed. Deleting account data requires explicit
+consent and a single installed copy across all installation scopes and branches.
 
 ## Next engineering milestones
 
