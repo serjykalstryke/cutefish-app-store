@@ -110,7 +110,7 @@ class StoreUpdatesTests(unittest.TestCase):
             with self.assertRaises(backend.AppStoreError):
                 backend.configure_store_updates(value)
         target = dict(source='deb', id=str(self.helper.SOURCE) + ':1')
-        with self.assertRaisesRegex(backend.AppStoreError, 'App Store Updates'):
+        with self.assertRaisesRegex(backend.AppStoreError, 'store update controls'):
             backend.plan_source(target, 'disable')
 
     def test_denied_authorization_does_not_invalidate_successful_checks(self):

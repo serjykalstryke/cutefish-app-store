@@ -23,6 +23,10 @@
 
 #include "interface_icons.h"
 #include "preferences.h"
+#include "toolkit.h"
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+#include "linux_appearance.h"
+#endif
 #include <base/event_loop.h>
 #include <base/json.h>
 #include <base/paths.h>
@@ -54,10 +58,11 @@
 #include <ui/text_field.h>
 #include <ui/theme.h>
 #include <ui/window.h>
+#include <ui/window_controls.h>
 #include <ui/window_header.h>
 
-namespace ui = cutefish::ui;
-namespace base = cutefish::base;
+namespace ui = store_toolkit::ui;
+namespace base = store_toolkit::base;
 using J = base::json::Value;
 using namespace std::chrono_literals;
 
@@ -68,7 +73,15 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.14.0"
+#define APP_STORE_VERSION "0.15.0"
+#endif
+
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+static constexpr auto DefaultStoreName = "AppTorv";
+static constexpr auto DefaultDistribution = "Linux";
+#else
+static constexpr auto DefaultStoreName = "App Store";
+static constexpr auto DefaultDistribution = "Debian 13";
 #endif
 
 static J branding()
@@ -369,6 +382,9 @@ static ui::SizeF fitToArea(ui::SizeF result, ui::SizeF available)
 class StoreFrame : public ui::View
 {
   public:
+    // A 22 px plate and 6 px between plates, regardless of the toolkit's default spacing.
+    static constexpr double ControlSize = 28 - ui::window_controls::kSpacing;
+
     explicit StoreFrame(ui::Window &window)
     {
         sidebar = addChild<SidebarSurface>(window);
@@ -381,6 +397,9 @@ class StoreFrame : public ui::View
         // Use the same 40 px title bar and native window button insets as
         // Settings and Files. Only the title row moves when the sidebar folds.
         m_header = addChild<ui::WindowHeader>(HeaderHeight);
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+        m_header->setButtonSize(ControlSize);
+#endif
         m_header->setContentUnderButtons(true);
         titleLine = m_header->setContent<ui::Row>();
         titleLine->setSpacing(10);
@@ -1242,12 +1261,12 @@ class AppStore
 
         m_sourceChoices = m_preferences.choices();
         auto brand = branding();
-        const auto displayName = brand["display_name"].toString("App Store");
+        const auto displayName = brand["display_name"].toString(DefaultStoreName);
 
         m_displayName = displayName;
         m_author = brand["author"].toString("David Stinnett");
         m_brandIcon = brand["icon"].toString("org.cutefish.AppStore");
-        m_distribution = brand["distribution_label"].toString("Debian 13");
+        m_distribution = brand["distribution_label"].toString(DefaultDistribution);
         m_projectUrl = brand["project_url"].toString("https://github.com/serjykalstryke/cutefish-app-store");
 
         m_window.setTitle(displayName);
@@ -1302,7 +1321,7 @@ class AppStore
 
         auto *mark = brandRow->addChild<ui::IconImage>(m_brandIcon, 36);
         size(mark, 36, 36);
-        label(brandRow, brand["sidebar_name"].toString("App Store"), 16, 650, true);
+        label(brandRow, brand["sidebar_name"].toString(m_displayName), 16, 650, true);
         size(sidebar->addChild<ui::View>(), -1, 8);
 
         std::vector<std::string> tabLabels;
@@ -2492,13 +2511,13 @@ class AppStore
 
     void offerStoreRestart(const std::string &notice = {})
     {
-        std::string text = "Restart App Store to use the new version.";
+        std::string text = "Restart " + m_displayName + " to use the new version.";
         if (!notice.empty())
             text += "\n" + notice;
 
-        m_message = std::make_unique<ui::ConfirmDialog>(&m_window, "App Store updated", text);
+        m_message = std::make_unique<ui::ConfirmDialog>(&m_window, m_displayName + " updated", text);
         m_message->setCancelText("Later");
-        m_message->setConfirmText("Restart App Store");
+        m_message->setConfirmText("Restart " + m_displayName);
         m_message->onAccepted = [this]
         {
             m_app.loop().post(
@@ -2506,12 +2525,14 @@ class AppStore
                 {
                     if (m_mutating || m_transactionProcess)
                     {
-                        message("App Store updated", "Finish the current operation before reopening App Store.");
+                        message(m_displayName + " updated",
+                                "Finish the current operation before reopening " + m_displayName + ".");
                         return;
                     }
 
                     execl("/usr/bin/cutefish-app-store", "cutefish-app-store", static_cast<char *>(nullptr));
-                    message("App Store updated", "Please close and reopen App Store from the launcher.");
+                    message(m_displayName + " updated",
+                            "Please close and reopen " + m_displayName + " from the launcher.");
                 });
         };
         m_message->show();
@@ -3172,7 +3193,7 @@ class AppStore
 
     void reviewStoreUpdates(bool enable, bool firstLaunch = false)
     {
-        const auto title = enable ? "Get updates for App Store?" : "Disable App Store updates?";
+        const auto title = enable ? "Get updates for " + m_displayName + "?" : "Disable " + m_displayName + " updates?";
         m_review = std::make_unique<StoreDialog>(&m_window, title, 510);
         auto *body = m_review->createBody();
         if (enable)
@@ -3180,11 +3201,12 @@ class AppStore
             label(body,
                   "Enable the signed community source at serjykalstryke.github.io for all users of this computer.", 14,
                   400, true);
-            label(body, "App Store will check for updates now. You choose when to install them.", 13, 400, true);
+            label(body, m_displayName + " will check for updates now. You choose when to install them.", 13, 400, true);
         }
         else
         {
-            label(body, "Remove the community APT source for all users. App Store will stay installed.", 14, 400, true);
+            label(body, "Remove the community APT source for all users. " + m_displayName + " will stay installed.", 14,
+                  400, true);
         }
         label(body, "Administrator approval is required. You can change this in Settings → Software Sources.", 13, 400,
               true);
@@ -3210,7 +3232,7 @@ class AppStore
                 true, {},
                 [this](const std::string &error, bool)
                 {
-                    message("App Store updates", error);
+                    message(m_displayName + " updates", error);
                     refresh();
                 });
         };
@@ -3229,7 +3251,7 @@ class AppStore
         auto *row = panel->addChild<ui::Row>();
         size(row, -1, 38, true);
         row->setSpacing(10);
-        size(label(row, "App Store Updates", 18, 650, true), -1, -1, true);
+        size(label(row, m_displayName + " Updates", 18, 650, true), -1, -1, true);
 
         const auto error = str(state, "error");
         if (!error.empty())
@@ -3249,7 +3271,7 @@ class AppStore
         else
             label(panel,
                   enabled ? "The signed community source is enabled for all users."
-                          : "Get new versions of App Store through Software Updates.",
+                          : "Get new versions of " + m_displayName + " through Software Updates.",
                   13, 400, true);
     }
 
@@ -3806,7 +3828,11 @@ class AppStore
         size(title, -1, -1, true);
         label(title, m_displayName, 26, 700, true);
         label(title, std::string("Version ") + APP_STORE_VERSION, 13, 400, true);
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+        label(panel, "Find, install and update Linux applications.", 15, 400, true);
+#else
         label(panel, "A software manager for the Cutefish desktop.", 15, 400, true);
+#endif
 
         const auto notes = str(branding(), "release_notes");
         if (!notes.empty())
@@ -4715,7 +4741,8 @@ class AppStore
 
         label(content,
               "This removes all application-specific Flatpak overrides "
-              "for your account, including changes made outside App Store.",
+              "for your account, including changes made outside " +
+                  m_displayName + ".",
               13, 400, true);
 
         label(content,
@@ -5507,6 +5534,9 @@ class AppStore
     }
 
     ui::Application &m_app;
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+    LinuxAppearance m_appearance{m_app};
+#endif
     Preferences m_preferences;
     int m_settingsSection = 0;
     bool m_sourcesLoaded = false;
@@ -5604,8 +5634,7 @@ int main(int argc, char **argv)
         else if (path.empty())
             path = arg;
     }
-    ui::Application app(argc, argv,
-                        screenshot.empty() ? ui::Application::Platform::Wayland : ui::Application::Platform::Headless);
+    ui::Application app(argc, argv, screenshot.empty() ? storeDesktopPlatform : ui::Application::Platform::Headless);
     app.setApplicationId("org.cutefish.AppStore");
 
     AppStore store(app, preview, updates && path.empty());

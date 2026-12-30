@@ -199,7 +199,7 @@ class UpdateIndicator:
             return GLib.Variant('a(iiay)', count_pixmaps(self.count))
         noun = 'update' if self.count == 1 else 'updates'
         title = f'{self.count} {noun} available'
-        detail = 'Open App Store to review updates.'
+        detail = 'Open the software store to review updates.'
         if not self.complete:
             title = 'At least ' + title
             detail = 'Some software sources could not be checked.'

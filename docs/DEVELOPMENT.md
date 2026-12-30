@@ -1,6 +1,7 @@
-# Building and testing App Store
+# Building and testing AppTorv
 
-Use Debian 13 on amd64 or arm64 with the
+For [AppTorv](#build-apptorv-on-linux-with-nord-toolkit), use the portable Nord Toolkit.
+The optional legacy build uses Debian 13 on amd64 or arm64 with the
 [Cutefish APT repository](https://github.com/cutefishos/packaging#apt-repository)
 configured. The `cutefish-toolkit` package includes the headers, shared
 libraries, and CMake configuration for the native C++20 interface. Use
@@ -34,7 +35,7 @@ signature against the bundled key and reconstructs both indexes without using
 the hosted subkey. A mismatch fails publication. GitHub Pages uses the
 `github-pages` environment on main and serves only the public archive.
 
-## Build
+## Legacy Cutefish build
 
 ```sh
 sudo apt update
@@ -54,11 +55,11 @@ If CMake cannot find `CutefishToolkit`, check that
 To explore the interface in a Cutefish session with sample data and software
 operations disabled, run `./build/cutefish-app-store --preview`.
 
-## Build a Debian package
+## Legacy Cutefish package
 
 ```sh
 python3 scripts/package.py build/cutefish-app-store
-sudo apt install "./cutefish-app-store_0.14.0_$(dpkg --print-architecture).deb"
+sudo apt install "./cutefish-app-store_0.15.0_$(dpkg --print-architecture).deb"
 sudo apt update
 ```
 
@@ -79,6 +80,56 @@ the package on a native runner for each architecture.
 For a direct development install, `sudo cmake --install build` copies the
 files into the configured prefix. You’ll need to install dependencies yourself.
 Use the `.deb` if you want APT to track and remove installed files.
+
+## Build AppTorv on Linux with Nord Toolkit
+
+The standard build still uses Cutefish Toolkit and the App Store name.
+Set `APP_STORE_USE_NORD_TOOLKIT` to use the AppTorv name and
+build the same frontend and native tests with the portable Nord Toolkit
+and SDL3. This keeps the existing Linux backend, preferences and update source.
+The Linux store selects the toolkit's flat Cutefish style, uses the system
+sans-serif font and follows the desktop's light or dark mode when SDL reports
+one. These choices apply only to this process. The store leaves the NordOS
+appearance settings and other toolkit applications alone.
+
+Use a **Debian 13 amd64** build environment with `dpkg-dev`, `libsdl3-dev` and the portable
+Linux Nord SDK built from `58f6348fab641fc7b7d3eef1953eab4706b4b0fa`. The
+original Preview 1 SDK predates the zoom cursor and window header APIs.
+Set `NORD_SDK` to the SDK prefix containing `include` and `lib`.
+An extracted SDK works if its system runtime dependencies are installed.
+
+```sh
+cmake -S . -B build-nord -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_PREFIX_PATH="$NORD_SDK" -DAPP_STORE_USE_NORD_TOOLKIT=ON \
+    -DAPP_STORE_BUILD_NATIVE_TEST=ON
+cmake --build build-nord --parallel 4
+./build-nord/cutefish-app-store-appearance-smoke
+APP_STORE_REMOVAL_FIXTURE=1 ./build-nord/cutefish-app-store-search-smoke
+stage="$(mktemp -d)"
+DESTDIR="$stage" cmake --install build-nord
+CUTEFISH_APP_STORE_BRANDING="$PWD/build-nord/apptorv/preview.json" \
+    "$stage/usr/bin/cutefish-app-store" --preview --screenshot "$stage/catalog.png"
+python3 scripts/package.py "$stage/usr/bin/cutefish-app-store" --nord
+```
+
+The appearance test starts SDL offscreen to exercise desktop theme loading
+and changes. Run it with `--windowed` in a desktop session to check the actual
+window. Both modes save `work/appearance-fixture/desktop.png`. The ordinary
+`--screenshot` option skips SDL startup.
+
+The official AppTorv packages keep the existing package name so APT can
+upgrade Cutefish App Store in place. Each package includes
+the two runtime libraries under `/usr/lib/cutefish-app-store` and the SDK
+license notices. An executable-relative search path isolates these libraries.
+The packager checks the library paths again after copying and derives system
+dependencies with `dpkg-shlibdeps`. SDK tools and Gallery stay on the builder.
+
+For each release, check amd64 and arm64 upgrades,
+real touch input, the window controls, screenshots, file selection, and
+authorization in a desktop session. The Nord headless driver currently
+uses a click to exercise the portrait layout. Keep the existing package
+identity, signed source and repository URL available throughout the transition.
 
 ## Run from the checkout
 

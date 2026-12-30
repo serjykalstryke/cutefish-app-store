@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0 — 2026-12-30
+
+- Cutefish App Store is now **AppTorv**. Find the new name in the launcher
+  and About page. Existing preferences and the signed update source carry over.
+- The Debian 13 packages include a private Nord Toolkit runtime on amd64
+  and arm64. Other applications continue to use their existing toolkits.
+- Keep the familiar catalog, side panel and outline icons. AppTorv follows
+  the desktop's light or dark preference when SDL reports it.
+
 ## 0.14.0 — 2026-12-30
 
 - Review the Flatpak components to be removed and see estimated space savings

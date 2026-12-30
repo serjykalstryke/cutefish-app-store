@@ -120,13 +120,13 @@ int main(int argc,char** argv) {
     AppStore store(app,false);store.show();auto& window=store.window();window.grab();
     assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     assert(app.mainMenu()->submenu(1));assert(app.mainMenu()->submenu(2));
-    assert(findLabel(window.contentView(), "App Store"));
+    assert(findLabel(window.contentView(), DefaultStoreName));
     auto *header = findView<ui::WindowHeader>(window.contentView(), [](auto *) { return true; });
     assert(header);
     assert(header->mapToWindow({0, 0}).y == 0);
     assert(header->geometry().width == window.size().width);
     assert(header->geometry().height == 40);
-    assert(header->buttonsTop() == (header->geometry().height - ui::window_controls::kButton) / 2);
+    assert(header->buttonsTop() == (header->geometry().height - StoreFrame::ControlSize) / 2);
     auto* search=findView<ui::SearchField>(window.contentView(),[](auto*){return true;});
     click(window,search);ui::TestInput::setKeyboardFocus(window,true);ui::TestInput::typeText(window,live?"firefox":"example");
     base::Timer poll(&app.loop());int stage=0,ticks=0;

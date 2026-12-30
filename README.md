@@ -1,7 +1,7 @@
-<h1 align="center"><img src="data/org.cutefish.AppStore.svg" width="88" alt=""><br>App Store</h1>
+<h1 align="center"><img src="data/org.cutefish.AppStore.svg" width="88" alt=""><br>AppTorv</h1>
 
 <p align="center">
-  Find, install, and update apps on Cutefish OS.<br>
+  Find, install, and update apps on Linux.<br>
   Search Debian, Flatpak, Snap, and AppImage at once.
 </p>
 
@@ -16,11 +16,13 @@
 
 ## Install
 
-App Store [0.14.0][release] runs on Debian 13 with the Cutefish desktop.
-Previously known as Cutefish App Center, the renamed package is designed
-to replace existing installations while preserving user preferences.
-Make sure the [Cutefish APT repository][apt] is enabled so APT can install
-the native toolkit. Run `dpkg --print-architecture` to pick your download.
+AppTorv [0.15.0][release] runs on Debian 13, including Cutefish.
+It includes its own Nord Toolkit runtime. **Upgrading from Cutefish App Store?**
+Use the existing signed update source or install the package below. Your
+preferences and update settings carry over. Look for **AppTorv** in the
+launcher. The package and command keep the name `cutefish-app-store`.
+
+Run `dpkg --print-architecture` to pick your download.
 
 | Architecture | Download for Debian 13 |
 | --- | --- |
@@ -35,24 +37,24 @@ folder and run
 arch=$(dpkg --print-architecture)
 sudo apt update
 sudo apt install \
-  "./cutefish-app-store_0.14.0_$arch.deb"
+  "./cutefish-app-store_0.15.0_$arch.deb"
 sudo apt update
 ```
 
 The second `apt update` fetches the Debian app catalog and icons. Open
-**App Store** from the application launcher or run `cutefish-app-store`.
+**AppTorv** from the application launcher or run `cutefish-app-store`.
 
-### Keep App Store up to date
+### Keep AppTorv up to date
 
 If you're upgrading from 0.12.1 or earlier, install this release manually once.
-Choose **Enable Updates** when you open App Store, or enable **App Store Updates**
+Choose **Enable Updates** when you open AppTorv, or enable **AppTorv Updates**
 later in **Settings → Software Sources**. This adds the project's signed community
 APT source for all users with administrator approval. Future releases appear under
-**Installed → Check for Updates**. [How updates work](docs/USAGE.md#update-app-store).
+**Installed → Check for Updates**. [How updates work](docs/USAGE.md#update-apptorv).
 
 ## Choose where an app comes from
 
-When several catalogs offer **Krita**, App Store groups the choices under one
+When several catalogs offer **Krita**, AppTorv groups the choices under one
 search result. Open **Software source** to compare versions. Select the Flatpak
 from Flathub and click **Install** to review the access Krita requests.
 
@@ -60,9 +62,9 @@ from Flathub and click **Install** to review the access Krita requests.
 | :---: | :---: |
 | [![Krita listed once with Debian, Flatpak, Snap, and AppImage choices][sources]][sources] | [![Krita’s Flatpak review showing requested access and the exact build to install][review]][review] |
 
-*Screenshots from App Center 0.7.0 on a Cutefish OS virtual machine (amd64) with live catalogs.*
+*Earlier interface shown in screenshots from App Center 0.7.0 on a Cutefish OS virtual machine (amd64) with live catalogs.*
 
-App Store can remember a different source for each app. Set the default
+AppTorv can remember a different source for each app. Set the default
 order in **Settings → Preferences**, or [add Flathub and enable Snap](docs/USAGE.md#enable-flatpak-or-snap)
 in **Settings → Software Sources**.
 
@@ -84,7 +86,7 @@ See the [user guide](docs/USAGE.md) for shortcuts, update history, and troublesh
 
 ## Build from source on Debian 13
 
-The native C++20 interface uses Cutefish Toolkit. A Python backend talks to
+The native C++20 interface uses the portable Linux build of Nord Toolkit. A Python backend talks to
 the system’s package services. The [development guide](docs/DEVELOPMENT.md)
 covers dependencies, building a `.deb`, and running the tests.
 
@@ -96,10 +98,9 @@ or read the [contribution guidelines](CONTRIBUTING.md) and
 
 An independent community project by David Stinnett · [BSD 3-Clause License](LICENSE)
 
-[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.14.0
-[apt]: https://github.com/cutefishos/packaging#apt-repository
-[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.14.0/cutefish-app-store_0.14.0_amd64.deb
-[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.14.0/cutefish-app-store_0.14.0_arm64.deb
-[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.14.0/SHA256SUMS
+[release]: https://github.com/serjykalstryke/cutefish-app-store/releases/tag/v0.15.0
+[amd64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.15.0/cutefish-app-store_0.15.0_amd64.deb
+[arm64]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.15.0/cutefish-app-store_0.15.0_arm64.deb
+[checksums]: https://github.com/serjykalstryke/cutefish-app-store/releases/download/v0.15.0/SHA256SUMS
 [sources]: docs/screenshots/software-sources.png
 [review]: docs/screenshots/install-review.png

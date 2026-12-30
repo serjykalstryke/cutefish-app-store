@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
+#include "toolkit.h"
+
 #include <algorithm>
 #include <base/json.h>
 #include <base/paths.h>
@@ -32,7 +34,7 @@ inline std::filesystem::path appStoreRecord(const std::filesystem::path &home, c
 
 class Preferences
 {
-    using Json = cutefish::base::json::Value;
+    using Json = store_toolkit::base::json::Value;
 
   public:
     explicit Preferences(std::filesystem::path path = defaultPath()) : m_path(std::move(path))
@@ -45,7 +47,7 @@ class Preferences
         if (const char *path = std::getenv("CUTEFISH_APP_STORE_PREFERENCES"); path && *path)
             return path;
 
-        std::filesystem::path config = cutefish::base::paths::configHome();
+        std::filesystem::path config = store_toolkit::base::paths::configHome();
         if (const char *path = std::getenv("XDG_CONFIG_HOME"); path && std::filesystem::path(path).is_absolute())
             config = path;
 

@@ -106,7 +106,7 @@ static void checkScaledCatalog(ui::Application &app, bool portrait)
     auto *title = text(header, "App Catalog");
     assert(title && title->mapToWindow({0, 0}).x >= header->leadingInset());
     const double titleCenter = title->mapToWindow({0, title->geometry().height / 2}).y;
-    assert(std::abs(titleCenter - header->buttonsTop() - ui::window_controls::kButton / 2) <= 1);
+    assert(std::abs(titleCenter - header->buttonsTop() - StoreFrame::ControlSize / 2) <= 1);
 
     auto *next = findView<ui::Button>(root, [](auto *button) { return button->toolTip() == "Next featured apps"; });
     assert(next && next->geometry().width >= 40 && next->geometry().height >= 40);
@@ -119,8 +119,14 @@ static void checkScaledCatalog(ui::Application &app, bool portrait)
     {
         // Tap the middle tab, then rotate back without losing the selected section.
         const auto bounds = frame->tabs->geometry();
-        ui::TestInput::touchDown(window, 0, frame->tabs->mapToWindow({bounds.width / 2, bounds.height / 2}));
+        const auto middle = frame->tabs->mapToWindow({bounds.width / 2, bounds.height / 2});
+#ifdef APP_STORE_USE_NORD_TOOLKIT
+        // Nord's headless driver can synthesize clicks but has no touch API yet.
+        ui::TestInput::click(window, middle);
+#else
+        ui::TestInput::touchDown(window, 0, middle);
         ui::TestInput::touchUp(window, 0);
+#endif
         window.grab();
         assert(text(root, "Drop a package here"));
         window.resize({960, 476});
@@ -167,7 +173,7 @@ int main(int argc,char** argv){
         } else if(stage==1 && text(root,"Krita") && text(root,"2 / 2")){
             click(window,text(root,"About"));stage=2;
         } else if(stage==2 && text(root,"Created by")){
-            assert(text(root,"David Stinnett"));assert(text(root,"App Store"));assert(text(root,std::string("Version ")+APP_STORE_VERSION));
+            assert(text(root,"David Stinnett"));assert(text(root,DefaultStoreName));assert(text(root,std::string("Version ")+APP_STORE_VERSION));
             assert(!findView<FeaturedCard>(root,[](auto*){return true;}));
             assert(window.grab().savePng(live?"outputs/app-store-about.png":"work/home-fixture/about.png"));
             click(window,text(root,"Install from File"));stage=3;

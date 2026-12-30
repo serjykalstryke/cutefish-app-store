@@ -16,6 +16,9 @@
   <categories><category>System</category><category>PackageManager</category></categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.15.0" date="2026-12-30">
+      <description><p>Cutefish App Store is now AppTorv. The new version keeps your preferences and update source. It includes its own Nord Toolkit runtime and leaves the desktop’s Cutefish Toolkit in place. Look for AppTorv in your launcher after updating.</p></description>
+    </release>
     <release version="0.14.0" date="2026-12-30">
       <description><p>When removing a Flatpak, you can now see how much space you may recover and which dependencies are no longer needed. Your data stays by default. Choose Delete application data and settings to clear saved data, cache and permissions for your account. If another installed copy shares that data, App Store keeps it safe.</p></description>
     </release>

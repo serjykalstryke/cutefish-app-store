@@ -126,7 +126,7 @@ int main(int argc,char** argv){
   {
       for (auto *dialog : app.windows())
       {
-          if (dialog == &window || !text(dialog->contentView(), "Restart App Store"))
+          if (dialog == &window || !text(dialog->contentView(), std::string("Restart ") + DefaultStoreName))
               continue;
 
           click(*dialog, text(dialog->contentView(), "Later"));
