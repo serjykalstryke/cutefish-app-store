@@ -15,6 +15,9 @@ records += [dict(base,source='deb',id='example-browser',app_id='org.example.Brow
             dict(base,source='snap',id='example-browser',scope='system',channel='stable',installed=True),
             dict(base,source='appimage',id='a'*64,name='Example_Browser',scope='catalog',catalog=True),
             dict(base,source='flatpak',id='org.example.Other',scope='system',remote='flathub',branch='stable',arch='x86_64',name='Other App')]
+removal = os.environ.get('APP_STORE_REMOVAL_FIXTURE')
+if removal:
+    records = [dict(records[1], installed=True)]
 if os.environ.get('APP_STORE_SETTINGS_FIXTURE'):
     for item in records:item['installed']=False
 indexed = os.environ.get('APP_STORE_INDEX_FIXTURE')
@@ -79,6 +82,19 @@ elif r['op']=='details':
 elif r['op']=='launch':
     assert r['target']['source']=='snap' and r['target']['id']=='example-browser'
     (root/'launch.json').write_text(json.dumps(r['target']));result=dict(message='Launch requested.')
+elif removal and r['op'] == 'plan':
+    assert r['action'] == 'remove' and r['target']['source'] == 'flatpak'
+    user_data_shared = (root / 'removed.json').exists()
+    unused = [dict(id='runtime/org.example.Platform/x86_64/1', size=100*1024**2)]
+    options = dict(data_blocked='Another branch uses your data.' if user_data_shared else '',
+                   data_size=2*1024**2, unused=[] if user_data_shared else unused)
+    result = dict(plan=dict(target=r['target'], action='remove', note='Remove this installation from your account.',
+                            changes=[dict(id='app/org.example.Browser/x86_64/stable', size=1024**2)],
+                            flatpak_removal=options, fingerprint='a'*64))
+elif removal and r['op'] == 'apply':
+    assert r['flatpak_options'] == dict(delete_data=True, remove_unused=False)
+    (root / 'removed.json').write_text(json.dumps(r))
+    result = dict(message='Application removed.')
 elif r['op']=='plan':
     assert r['target']['source']=='deb' and r['target']['id']=='example-browser' and r['action']=='install'
     (root/'plan.json').write_text(json.dumps(r['target']))

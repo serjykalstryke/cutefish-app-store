@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(cutefish-app-store VERSION 0.13.0 LANGUAGES CXX)
+project(cutefish-app-store VERSION 0.14.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 find_package(CutefishToolkit REQUIRED)

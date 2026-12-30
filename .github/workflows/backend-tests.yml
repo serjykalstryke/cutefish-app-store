@@ -26,6 +26,7 @@ jobs:
           python3 tests/test_catalog_icons.py -v
           python3 tests/test_packaging.py -v
           python3 tests/test_management.py -v
+          python3 tests/test_flatpak_removal.py -v
           python3 tests/test_sources.py -v
           python3 tests/test_store_updates.py -v
           python3 tests/test_apt_repository.py -v
@@ -68,3 +69,4 @@ jobs:
           APP_STORE_PROGRESSIVE_FIXTURE=1 timeout 60s "$search"
           APP_STORE_DUPLICATE_FIXTURE=1 timeout 60s "$search"
           APP_STORE_INDEX_FIXTURE=1 timeout 60s "$search"
+          APP_STORE_REMOVAL_FIXTURE=1 timeout 60s "$search"

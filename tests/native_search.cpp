@@ -19,7 +19,15 @@ int main(int argc,char** argv){
     isolatePreferences("native_search");
  const bool live=argc>1 && std::string(argv[1])=="--live";
  const auto fixture=std::filesystem::absolute("work/search-fixture");std::filesystem::create_directories(fixture);std::filesystem::create_directories("outputs");
- if(!live){auto backend=(std::filesystem::path(__FILE__).parent_path()/"search_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_SEARCH_FIXTURE_DIR",fixture.c_str(),1);for(auto file:{"launch.json","plan.json","detail-requests.log","duplicate-complete","refresh-card","refresh-search","detail-called"})std::filesystem::remove(fixture/file);}
+ if (!live)
+ {
+     auto backend = (std::filesystem::path(__FILE__).parent_path() / "search_fixture.py").string();
+     setenv("CUTEFISH_APP_STORE_BACKEND", backend.c_str(), 1);
+     setenv("APP_STORE_SEARCH_FIXTURE_DIR", fixture.c_str(), 1);
+     for (auto file : {"removed.json", "launch.json", "plan.json", "detail-requests.log", "duplicate-complete",
+                       "refresh-card", "refresh-search", "detail-called"})
+         std::filesystem::remove(fixture / file);
+ }
  ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& w=store.window();w.grab();
  auto* search=find<ui::SearchField>(w.contentView(),[](auto*){return true;});assert(search);
  const bool indexed = !live && std::getenv("APP_STORE_INDEX_FIXTURE");
@@ -29,6 +37,75 @@ int main(int argc,char** argv){
  poll.onTimeout=[&]{
   if(++ticks>400){std::cerr<<"Search test timeout at stage "<<stage<<"\n";app.quit(1);return;}
   w.grab();auto* root=w.contentView();
+  if (!live && std::getenv("APP_STORE_REMOVAL_FIXTURE"))
+  {
+      if (stage == 0 && text(root, "flatpak Publisher") && text(root, "Remove"))
+      {
+          click(w, text(root, "Remove"));
+          stage = 1;
+      }
+      if (stage == 1 || stage == 3)
+      {
+          for (auto *dialog : app.windows())
+          {
+              if (dialog == &w || !dialog->contentView())
+                  continue;
+              auto *body = dialog->contentView();
+              auto *data = find<ui::CheckBox>(body, [](auto *box)
+                                              { return box->text() == "Delete application data and settings"; });
+              if (!data)
+                  continue;
+
+              auto *unused = find<ui::CheckBox>(body, [](auto *box)
+                                                { return box->text() == "Remove unused runtimes and dependencies"; });
+              assert(unused);
+              if (stage == 1)
+              {
+                  assert(!data->isChecked() && data->isEnabled() && unused->isChecked());
+                  assert(text(body, "Estimated savings  ·  101 MiB"));
+                  assert(text(body, "runtime/org.example.Platform/x86_64/1  ·  100 MiB"));
+                  assert(dialog->grab().savePng("work/search-fixture/removal.png"));
+                  click(*dialog, unused);
+                  assert(text(body, "Estimated savings  ·  1.0 MiB"));
+                  click(*dialog, data);
+                  assert(text(body, "Estimated savings  ·  3.0 MiB"));
+                  assert(dialog->grab().savePng("work/search-fixture/removal-data.png"));
+                  click(*dialog, text(body, "Remove and Delete Data"));
+                  stage = 2;
+              }
+              else
+              {
+                  assert(!data->isChecked() && !data->isEnabled());
+                  assert(!unused->isChecked() && !unused->isEnabled());
+                  auto *remove = text(body, "Remove");
+                  assert(remove && remove->mapToWindow({0, 0}).y < dialog->size().height);
+                  assert(dialog->grab().savePng("work/search-fixture/removal-small.png"));
+                  click(*dialog, text(body, "Cancel"));
+                  std::cout << "Flatpak cleanup choices, estimates and shared data protection passed.\n";
+                  app.quit();
+              }
+              break;
+          }
+      }
+      else if (stage == 2 && std::filesystem::exists(fixture / "removed.json"))
+      {
+          for (auto *dialog : app.windows())
+          {
+              if (dialog == &w || !text(dialog->contentView(), "Close"))
+                  continue;
+              click(*dialog, text(dialog->contentView(), "Close"));
+              stage = 4;
+              break;
+          }
+      }
+      else if (stage == 4 && text(root, "flatpak Publisher") && text(root, "Remove"))
+      {
+          click(w, text(root, "Remove"));
+          w.resize({540, 460});
+          stage = 3;
+      }
+      return;
+  }
   if(indexed){
    auto* card=find<FeaturedCard>(root,[](auto*){return true;});
    if(stage==0 && card && text(card,"Cached summary")){

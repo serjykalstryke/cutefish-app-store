@@ -9,11 +9,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -30,6 +32,7 @@
 #include <ui/application.h>
 #include <ui/button.h>
 #include <ui/cell_layout.h>
+#include <ui/check_box.h>
 #include <ui/combo_box.h>
 #include <ui/color_provider.h>
 #include <ui/dialog_window.h>
@@ -65,7 +68,7 @@ using namespace std::chrono_literals;
 #define APP_STORE_BRANDING_FILE "/usr/share/cutefish-app-store/branding.json"
 #endif
 #ifndef APP_STORE_VERSION
-#define APP_STORE_VERSION "0.13.0"
+#define APP_STORE_VERSION "0.14.0"
 #endif
 
 static J branding()
@@ -557,6 +560,116 @@ class StoreDialog : public ui::DialogWindow
     };
 
     double m_bodyHeight;
+};
+
+static std::string formatStorageSize(double bytes)
+{
+    static constexpr const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    size_t unit = 0;
+    while (bytes >= 1024 && unit + 1 < std::size(units))
+    {
+        bytes /= 1024;
+        ++unit;
+    }
+
+    std::ostringstream value;
+    value << std::fixed << std::setprecision(unit > 0 && bytes < 10 ? 1 : 0) << bytes << " " << units[unit];
+    return value.str();
+}
+
+class FlatpakRemovalReview : public ui::Column
+{
+  public:
+    explicit FlatpakRemovalReview(const J &plan)
+    {
+        size(this, -1, -1, true);
+        setSpacing(8);
+        const auto &removal = plan["flatpak_removal"];
+        const auto reason = str(removal, "data_blocked");
+
+        for (const auto &item : plan["changes"].toArray())
+            m_requiredBytes += addComponent(this, item);
+
+        m_data = addChild<ui::CheckBox>("Delete application data and settings");
+        size(m_data, -1, 36, true);
+        m_data->setChecked(false);
+        m_data->setEnabled(reason.empty());
+        m_dataSizeKnown = removal["data_size"].isNumber();
+        m_dataBytes = removal["data_size"].toDouble();
+
+        if (reason.empty())
+        {
+            label(this, "Permanently delete saved data, cache and permission settings for your account.", 12, 400,
+                  true);
+            auto path = "~/.var/app/" + str(plan["target"], "id");
+            if (m_dataSizeKnown)
+                path += "  ·  " + formatStorageSize(m_dataBytes);
+            label(this, path, 12, 400, true);
+        }
+        else
+            label(this, reason, 12, 400, true);
+
+        const bool hasUnused = removal["unused"].size() > 0;
+        m_unused = addChild<ui::CheckBox>("Remove unused runtimes and dependencies");
+        size(m_unused, -1, 36, true);
+        m_unused->setChecked(hasUnused);
+        m_unused->setEnabled(hasUnused);
+
+        if (!hasUnused)
+            label(this, "No dependencies will become unused.", 12, 400, true);
+        else
+        {
+            m_dependencies = addChild<ui::Column>();
+            size(m_dependencies, -1, -1, true);
+            m_dependencies->setSpacing(6);
+            for (const auto &item : removal["unused"].toArray())
+                m_unusedBytes += addComponent(m_dependencies, item);
+        }
+    }
+
+    void bindSummary(ui::Label *estimate, ui::DialogButton *confirm)
+    {
+        auto update = [this, estimate, confirm](bool)
+        {
+            double total = m_requiredBytes;
+            if (m_dependencies)
+                m_dependencies->setVisible(m_unused->isChecked());
+            if (m_unused->isChecked())
+                total += m_unusedBytes;
+            if (m_data->isChecked())
+                total += m_dataBytes;
+
+            auto text = "Estimated savings  ·  " + formatStorageSize(total);
+            if (m_data->isChecked() && !m_dataSizeKnown)
+                text += " plus app data";
+            estimate->setText(text);
+            confirm->setText(m_data->isChecked() ? "Remove and Delete Data" : "Remove");
+        };
+        m_data->onToggled = update;
+        m_unused->onToggled = update;
+        update(false);
+    }
+
+    J options() const
+    {
+        return J::object({{"delete_data", m_data->isChecked()}, {"remove_unused", m_unused->isChecked()}});
+    }
+
+  private:
+    static double addComponent(ui::Column *parent, const J &item)
+    {
+        const double bytes = item["size"].toDouble();
+        label(parent, str(item, "id") + "  ·  " + formatStorageSize(bytes), 12, 400, true);
+        return bytes;
+    }
+
+    ui::CheckBox *m_data;
+    ui::CheckBox *m_unused;
+    ui::Column *m_dependencies = nullptr;
+    bool m_dataSizeKnown = false;
+    double m_requiredBytes = 0;
+    double m_unusedBytes = 0;
+    double m_dataBytes = 0;
 };
 
 class UpdateOperation : public StoreDialog
@@ -3695,6 +3808,16 @@ class AppStore
         label(title, std::string("Version ") + APP_STORE_VERSION, 13, 400, true);
         label(panel, "A software manager for the Cutefish desktop.", 15, 400, true);
 
+        const auto notes = str(branding(), "release_notes");
+        if (!notes.empty())
+        {
+            auto *release = panel->addChild<ui::Column>();
+            release->setSpacing(6);
+            size(release, -1, -1, true);
+            label(release, std::string("What’s new in ") + APP_STORE_VERSION, 16, 650, true);
+            label(release, notes, 13, 400, true);
+        }
+
         auto *author = panel->addChild<ui::Column>();
         author->setSpacing(6);
         label(author, "Created by", 11, 500);
@@ -5295,18 +5418,30 @@ class AppStore
                     label(content, str(plan["target"], "name"), 21, 700, true);
 
                     auto *scroll = content->addChild<ui::ScrollView>();
-                    size(scroll, -1, 340, true, true);
+                    const bool removingFlatpak = plan["flatpak_removal"].isObject();
+                    size(scroll, -1, removingFlatpak ? 264 : 340, true, true);
 
                     auto *changes = scroll->setContent<ui::Column>();
                     changes->setSpacing(10);
                     label(changes, str(plan, "note"), 12, 400, true);
                     label(changes, "Changes", 14, 650);
 
-                    for (auto &c : plan["changes"].toArray())
-                        label(changes, str(c, "info") + "  " + str(c, "id"), 12, 400, true);
+                    FlatpakRemovalReview *removal = nullptr;
+                    ui::Label *estimate = nullptr;
+                    if (removingFlatpak)
+                    {
+                        removal = changes->addChild<FlatpakRemovalReview>(plan);
+                        estimate = label(content, "", 14, 600, true);
+                        label(content, "Shared files may reduce the space recovered.", 12, 400, true);
+                    }
+                    else
+                    {
+                        for (const auto &change : plan["changes"].toArray())
+                            label(changes, str(change, "info") + "  " + str(change, "id"), 12, 400, true);
 
-                    if (plan["changes"].size() == 0)
-                        label(changes, "No dependency changes were reported.", 12, 400, true);
+                        if (plan["changes"].size() == 0)
+                            label(changes, "No dependency changes were reported.", 12, 400, true);
+                    }
 
                     auto *actions = content->addChild<ui::Row>();
                     actions->setSpacing(12);
@@ -5322,8 +5457,13 @@ class AppStore
                                                                                                      : "Install",
                                                                         true);
                     confirm->setDestructive(action == "remove");
-                    confirm->onClicked = [this, plan]
+                    if (removal)
+                        removal->bindSummary(estimate, confirm);
+                    confirm->onClicked = [this, plan, removal]
                     {
+                        auto operation = J::object({{"op", "apply"}, {"plan", plan}});
+                        if (removal)
+                            operation.insert("flatpak_options", removal->options());
                         m_review->close();
 
                         if (str(plan["target"], "source") == "snap")
@@ -5333,7 +5473,7 @@ class AppStore
                         }
 
                         request(
-                            J::object({{"op", "apply"}, {"plan", plan}}),
+                            operation,
                             [this](const J &result)
                             {
                                 auto text = str(result, "message");
@@ -5345,6 +5485,8 @@ class AppStore
                                 m_status->setText(text);
                                 if (result["app_store_updated"].toBool())
                                     offerStoreRestart(text);
+                                else if (result["cleanup_warning"].toBool())
+                                    message("Cleanup needs attention", text);
                                 else
                                     message(result["setup_pending"].toBool() ? "Snap setup incomplete"
                                                                              : "Software changes complete",
