@@ -74,6 +74,62 @@ static void checkThemeIcons(ui::Window& window,const std::string& page,int categ
     }
     ui::Theme::setCurrent(original);window.grab();
 }
+
+static void checkScaledCatalog(ui::Application &app, bool portrait)
+{
+    AppStore preview(app, true);
+    auto &window = preview.window();
+    window.setScale(2);
+    window.setScreenSize(portrait ? ui::SizeF{600, 960} : ui::SizeF{960, 600});
+    // On Wayland the first work-area bounds can arrive after show().
+    // Cutefish reserves 124 logical pixels on the landscape VM.
+    if (portrait)
+        ui::TestInput::configureBounds(window, 600, 866);
+    preview.show();
+    if (!portrait)
+    {
+        ui::TestInput::configureBounds(window, 960, 476);
+        ui::TestInput::configure(window, 0, 0, {});
+    }
+
+    const auto pixels = window.grab();
+    const ui::SizeF expected = portrait ? ui::SizeF{600, 850} : ui::SizeF{960, 476};
+    assert(window.size() == expected);
+    assert(pixels.width() == 2 * expected.width && pixels.height() == 2 * expected.height);
+
+    auto *root = window.contentView();
+    auto *frame = findView<StoreFrame>(root, [](auto *) { return true; });
+    assert(frame && frame->tabs->isVisible() == portrait);
+    assert(frame->sidebar->isVisible() != portrait);
+    auto *header = findView<ui::WindowHeader>(root, [](auto *) { return true; });
+    assert(header && header->geometry().height == 40);
+    auto *title = text(header, "App Catalog");
+    assert(title && title->mapToWindow({0, 0}).x >= header->leadingInset());
+    const double titleCenter = title->mapToWindow({0, title->geometry().height / 2}).y;
+    assert(std::abs(titleCenter - header->buttonsTop() - ui::window_controls::kButton / 2) <= 1);
+
+    auto *next = findView<ui::Button>(root, [](auto *button) { return button->toolTip() == "Next featured apps"; });
+    assert(next && next->geometry().width >= 40 && next->geometry().height >= 40);
+    assert(next->mapToWindow({next->geometry().width, 0}).x <= expected.width);
+    auto *grid = findView<ui::Grid>(root, [](auto *view) { return text(view, "Utilities"); });
+    assert(grid && grid->columns() == (portrait ? 2 : 3));
+    assert(grid->children().back()->geometry().bottom() <= grid->geometry().height + 1);
+
+    if (portrait)
+    {
+        // Tap the middle tab, then rotate back without losing the selected section.
+        const auto bounds = frame->tabs->geometry();
+        ui::TestInput::touchDown(window, 0, frame->tabs->mapToWindow({bounds.width / 2, bounds.height / 2}));
+        ui::TestInput::touchUp(window, 0);
+        window.grab();
+        assert(text(root, "Drop a package here"));
+        window.resize({960, 476});
+        window.grab();
+        assert(!frame->tabs->isVisible() && frame->sidebar->isVisible());
+        assert(text(root, "Drop a package here"));
+    }
+}
+
 int main(int argc,char** argv){
     isolatePreferences("native_home");
     const bool live=argc>1 && std::string(argv[1])=="--live";
@@ -82,7 +138,16 @@ int main(int argc,char** argv){
         auto backend=(std::filesystem::path(__FILE__).parent_path()/"details_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);
         auto folder=std::filesystem::absolute("work/home-fixture").string();setenv("APP_STORE_DETAILS_FIXTURE_DIR",folder.c_str(),1);
     }
-    ui::Application app(argc,argv,ui::Application::Platform::Headless);AppStore store(app,false);store.show();auto& window=store.window();window.grab();
+    ui::Application app(argc, argv, ui::Application::Platform::Headless);
+    if (!live)
+    {
+        checkScaledCatalog(app, false);
+        checkScaledCatalog(app, true);
+    }
+    AppStore store(app, false);
+    store.show();
+    auto &window = store.window();
+    window.grab();
     assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     auto back=[&]{return findView<ui::Button>(window.contentView(),[](auto* button){return button->toolTip()=="Back to App Catalog";});};
     auto search=[&]{return findView<ui::SearchField>(window.contentView(),[](auto*){return true;});};

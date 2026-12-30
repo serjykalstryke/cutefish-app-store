@@ -21,7 +21,16 @@ int main(int argc,char** argv){
     isolatePreferences("native_releases");auto folder=std::filesystem::absolute("work/releases-fixture");std::filesystem::create_directories(folder);std::filesystem::remove(folder/"debian-plan.json");
     auto backend=(std::filesystem::path(__FILE__).parent_path()/"releases_fixture.py").string();setenv("CUTEFISH_APP_STORE_BACKEND",backend.c_str(),1);setenv("APP_STORE_RELEASES_FIXTURE_DIR",folder.c_str(),1);
     ui::Application app(argc,argv,ui::Application::Platform::Headless);auto store=std::make_unique<AppStore>(app,false);store->show();
-    auto settings=[&]{click(store->window(),text(store->window().contentView(),"Settings"));auto* sections=find<ui::SegmentedControl>(store->window().contentView(),[](auto*){return true;});sections->setCurrentIndex(1);sections->onCurrentChanged(1);};
+    auto settings = [&]
+    {
+        auto &window = store->window();
+        click(window, text(window.contentView(), "Settings"));
+        auto *sections =
+            find<ui::SegmentedControl>(window.contentView(), [](auto *control) { return control->count() == 2; });
+        assert(sections);
+        sections->setCurrentIndex(1);
+        sections->onCurrentChanged(1);
+    };
     auto combo=[&](const std::string& tip){return find<ui::ComboBox>(store->window().contentView(),[&](auto* v){return v->toolTip()==tip;});};
     auto search=[&]{click(store->window(),text(store->window().contentView(),"Catalog"));auto* field=find<ui::SearchField>(store->window().contentView(),[](auto*){return true;});field->setText("example");field->onAccepted();};
     base::Timer poll(&app.loop());int stage=0,ticks=0;

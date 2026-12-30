@@ -31,7 +31,11 @@ int main(int argc,char** argv){
         if(++ticks>300){std::cerr<<"Sources test timeout at stage "<<stage<<"\n";app.quit(1);return;}w.grab();auto* root=w.contentView();
         if(stage==0){
             ui::TestInput::setKeyboardFocus(w,true);ui::TestInput::typeKey(w,',',ui::ControlModifier);
-            auto* sections=find<ui::SegmentedControl>(root,[](auto*){return true;});assert(sections);sections->setCurrentIndex(1);sections->onCurrentChanged(1);stage=1;
+            auto *sections = find<ui::SegmentedControl>(root, [](auto *control) { return control->count() == 2; });
+            assert(sections);
+            sections->setCurrentIndex(1);
+            sections->onCurrentChanged(1);
+            stage = 1;
         }else if(stage==1 && text(root,"Debian main")){
             assert(text(root,"Flathub · system"));assert(w.grab().savePng("work/sources-fixture/sources-light.png"));ui::Theme::setCurrent(ui::Theme::dark());assert(w.grab().savePng("work/sources-fixture/sources-dark.png"));
             click(w,text(root,"Disable"));stage=2;

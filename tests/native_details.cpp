@@ -48,6 +48,26 @@ static void checkPaneSizes(ui::Window &window, ui::ImageView *preview)
     assert(details->geometry().width == 600);
     assert(preview->geometry().height == 270);
 
+    auto *workspace = findView<CatalogWorkspace>(root, [](auto *) { return true; });
+    assert(workspace && workspace->details == details);
+    window.resize({960, 476});
+    window.grab();
+    assert(row->geometry().width >= 326);
+    assert(details->geometry().width >= 412);
+    assert(workspace->results->geometry().right() < details->geometry().x);
+    assert(details->geometry().right() <= workspace->geometry().width);
+
+    for (const ui::SizeF bounds : {ui::SizeF{600, 850}, ui::SizeF{540, 460}})
+    {
+        window.resize(bounds);
+        window.grab();
+        assert(details->geometry().width == workspace->geometry().width);
+        assert(workspace->results->geometry().height >= row->geometry().height);
+        assert(workspace->results->geometry().bottom() < details->geometry().y);
+        assert(details->geometry().bottom() <= workspace->geometry().height);
+        assert(details->mapToWindow({0, details->geometry().height}).y <= bounds.height);
+    }
+
     window.resize(original);
     window.grab();
     assert(details->geometry().width == 560);
@@ -59,7 +79,11 @@ static ui::Window *screenshotViewer(ui::Application &app, ui::Window &window)
     if (viewer == &window)
         viewer = app.windows().back();
     viewer->grab();
+    assert(viewer->size().width <= window.size().width);
+    assert(viewer->size().height <= window.size().height);
     auto *dialog = viewer->contentView();
+    auto *close = findLabel(dialog, "Close");
+    assert(close && close->mapToWindow({0, close->geometry().height}).y <= viewer->size().height);
     assert(findLabel(dialog, "Second screenshot"));
     auto *image = findView<ui::ImageView>(dialog, [](auto *) { return true; });
     assert(image && image->geometry().height > 270);
@@ -97,8 +121,12 @@ int main(int argc,char** argv) {
     assert(app.mainMenu());assert(app.mainMenu()->submenu(0)->role()==ui::MenuRole::Application);
     assert(app.mainMenu()->submenu(1));assert(app.mainMenu()->submenu(2));
     assert(findLabel(window.contentView(), "App Store"));
-    auto* header=findView<ui::WindowHeader>(window.contentView(),[](auto*){return true;});
-    assert(header);assert(header->mapToWindow({0,0}).y==0);assert(header->geometry().width==192);
+    auto *header = findView<ui::WindowHeader>(window.contentView(), [](auto *) { return true; });
+    assert(header);
+    assert(header->mapToWindow({0, 0}).y == 0);
+    assert(header->geometry().width == window.size().width);
+    assert(header->geometry().height == 40);
+    assert(header->buttonsTop() == (header->geometry().height - ui::window_controls::kButton) / 2);
     auto* search=findView<ui::SearchField>(window.contentView(),[](auto*){return true;});
     click(window,search);ui::TestInput::setKeyboardFocus(window,true);ui::TestInput::typeText(window,live?"firefox":"example");
     base::Timer poll(&app.loop());int stage=0,ticks=0;
@@ -124,6 +152,8 @@ int main(int argc,char** argv) {
             auto *button = findView<ScreenshotButton>(preview, [](auto *) { return true; });
             assert(button && button->cursorShape() == ui::CursorShape::ZoomIn);
             assert(!findLabel(root, "Enlarge…"));
+            window.resize({960, 476});
+            window.grab();
             click(window, preview);
             stage = 3;
         }
@@ -143,6 +173,8 @@ int main(int argc,char** argv) {
         }
         else if (stage == 4 && app.windows().size() == 1)
         {
+            window.resize({600, 850});
+            window.grab();
             assert(findLabel(root, "Second screenshot"));
             assert(findLabel(root, "Install"));
             auto *button = findView<ScreenshotButton>(root, [](auto *) { return true; });
